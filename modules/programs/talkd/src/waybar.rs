@@ -12,7 +12,11 @@ use pw::loop_::Timeout;
 
 use crate::mic::{Mic, MicEvent, Status, Update};
 
-fn publish(out: &mut impl Write, status: Option<&Status>) -> io::Result<()> {
+fn publish(
+    out: &mut impl Write,
+    status: Option<&Status>,
+    keyboard_controls: bool,
+) -> io::Result<()> {
     let source = status.and_then(|status| status.default.as_ref().ok());
     // The bar's format supplies the MIC label (waybar.nix).
     let (text, class) = match source.and_then(|source| source.mute) {
@@ -35,7 +39,11 @@ fn publish(out: &mut impl Write, status: Option<&Status>) -> io::Result<()> {
             _ => "Audio unavailable or synchronizing.\n".to_owned(),
         },
     };
-    tooltip.push_str("Unmuted does not mean an application is recording.\nWhen talkd's keyboard controls are configured:\nF14 sets the baseline; F13 temporarily inverts it.\nAn active F13 cycle stays on its original input if the default changes.");
+    tooltip.push_str("Unmuted does not mean an application is recording.");
+    // Only where the keys exist: elsewhere the lines describe keys that do nothing.
+    if keyboard_controls {
+        tooltip.push_str("\nF14 sets the baseline; F13 temporarily inverts it.\nAn active F13 cycle stays on its original input if the default changes.");
+    }
     // Static state names need no escaping; serialize the untrusted device text.
     // Waybar's escape=true additionally treats it as text rather than Pango.
     write!(
@@ -52,9 +60,9 @@ struct Reader {
     lost: bool,
 }
 
-fn watch(out: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
+fn watch(out: &mut impl Write, keyboard_controls: bool) -> Result<(), Box<dyn std::error::Error>> {
     // No optimistic live/muted default while the connection is being opened.
-    publish(out, None)?;
+    publish(out, None, keyboard_controls)?;
     pw::init();
     let main_loop = pw::main_loop::MainLoopRc::new(None)?;
     let context = pw::context::ContextRc::new(&main_loop, None)?;
@@ -93,7 +101,7 @@ fn watch(out: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
         main_loop.loop_().iterate(Timeout::Infinite);
         let current = reader.borrow().mic.as_ref().and_then(Mic::status);
         if current != previous {
-            publish(out, current.as_ref())?;
+            publish(out, current.as_ref(), keyboard_controls)?;
             previous = current;
         }
         if reader.borrow().lost {
@@ -105,10 +113,10 @@ fn watch(out: &mut impl Write) -> Result<(), Box<dyn std::error::Error>> {
     }
 }
 
-pub fn run() -> ExitCode {
+pub fn run(keyboard_controls: bool) -> ExitCode {
     let stdout = io::stdout();
     let mut out = io::BufWriter::new(stdout.lock());
-    match watch(&mut out) {
+    match watch(&mut out, keyboard_controls) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error)
             if error
@@ -121,5 +129,35 @@ pub fn run() -> ExitCode {
             eprintln!("talkd waybar: {error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tooltip(keyboard_controls: bool) -> String {
+        let mut out = Vec::new();
+        publish(&mut out, None, keyboard_controls).expect("writing into a Vec cannot fail");
+        let record: serde_json::Value = serde_json::from_slice(&out).expect("one JSON record");
+        record["tooltip"]
+            .as_str()
+            .expect("a string tooltip")
+            .to_owned()
+    }
+
+    #[test]
+    fn the_tooltip_names_f13_and_f14_only_where_they_are_set_up() {
+        let without = tooltip(false);
+        assert!(
+            !without.contains("F13") && !without.contains("F14"),
+            "{without:?}"
+        );
+        assert!(without.ends_with("Unmuted does not mean an application is recording."));
+        let with = tooltip(true);
+        assert!(
+            with.contains("F14 sets the baseline; F13 temporarily inverts it."),
+            "{with:?}"
+        );
     }
 }
