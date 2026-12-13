@@ -1,0 +1,21 @@
+{
+  imports = [
+    ./cmp.nix
+    ./debug.nix
+    ./flash.nix
+    ./format.nix
+    ./git.nix
+    ./harpoon.nix
+    ./lint.nix
+    ./lualine.nix
+    ./lsp.nix
+    ./misc.nix
+    ./noice.nix
+    ./oil.nix
+    ./snacks.nix
+    ./telescope.nix
+    ./treesitter.nix
+    ./trouble.nix
+    ./undotree.nix
+  ];
+}

@@ -1,0 +1,159 @@
+/* Colors come from the host's nix-colors palette in waybar.nix. Bold, like
+   Alacritty's InconsolataGo: the regular strokes read thin at bar size. */
+* {
+  border: none;
+  border-radius: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  box-shadow: none;
+  text-shadow: none;
+  -gtk-icon-shadow: none;
+  font-family: "InconsolataGo Nerd Font Mono", monospace;
+  font-size: 15px;
+  font-weight: bold;
+}
+
+window#waybar {
+  background: @bar-bg;
+  color: @bar-fg;
+  border-bottom: 1px solid @bar-border;
+}
+
+tooltip {
+  background: @bar-bg;
+  border: 1px solid @bar-border;
+  border-radius: 4px;
+}
+
+tooltip label {
+  color: @bar-fg;
+  padding: 8px;
+}
+
+#workspaces {
+  margin-left: 6px;
+}
+
+#workspaces button {
+  color: @bar-fg;
+  /* Two digits wide, so 10 matches 1-9. */
+  min-width: 16px;
+  padding: 0 4px;
+  border-bottom: 2px solid transparent;
+}
+
+/* Shown on this monitor while another one has focus. */
+#workspaces button.visible {
+  border-bottom-color: @bar-fg;
+}
+
+#workspaces button.active {
+  color: @bar-accent;
+  border-bottom-color: @bar-accent;
+}
+
+#workspaces button:hover {
+  background: @bar-hover;
+}
+
+/* A solid block: a text color alone is easy to miss. */
+#workspaces button.urgent {
+  color: @bar-bg;
+  background: @bar-warning;
+  border-bottom-color: @bar-warning;
+}
+
+#window,
+#cpu,
+#custom-cores,
+#memory,
+#disk,
+#temperature,
+#custom-microphone,
+#wireplumber,
+#network,
+#clock,
+#battery,
+#tray {
+  padding: 0 9px;
+}
+
+#custom-cores.pending {
+  color: @bar-muted;
+}
+
+#custom-cores.unavailable {
+  color: @bar-warning;
+}
+
+#clock {
+  color: @bar-clock;
+}
+
+/* Separators between modules. */
+#window,
+#cpu,
+#memory,
+#disk,
+#temperature,
+#custom-microphone,
+#wireplumber,
+#network,
+#clock {
+  border-left: 1px solid @bar-border;
+}
+
+/* No window on this workspace: no title, so no separator either. */
+window#waybar.empty #window {
+  border-left: none;
+  padding: 0;
+}
+
+#wireplumber.muted {
+  color: @bar-muted;
+}
+
+/* The text carries the state too; color is never the only indication.
+   Nine characters ("MIC MUTED") wide, so F13/F14 toggles never shift the bar. */
+#custom-microphone {
+  min-width: 72px;
+}
+
+#custom-microphone.muted {
+  color: @bar-muted;
+}
+
+#custom-microphone.live {
+  color: @bar-warning;
+  background: alpha(@bar-warning, 0.09);
+}
+
+#custom-microphone.unknown {
+  color: @bar-error;
+}
+
+#memory.warning,
+#disk.warning,
+#temperature.warning,
+#battery.warning.discharging,
+#network.linked {
+  color: @bar-warning;
+}
+
+#memory.critical,
+#disk.critical,
+#temperature.critical,
+#battery.critical.discharging,
+#network.disconnected,
+#network.disabled {
+  color: @bar-error;
+}
+
+#battery.charging {
+  color: @bar-accent;
+}
+
+.modules-right {
+  margin-right: 6px;
+}

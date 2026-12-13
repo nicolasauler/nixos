@@ -1,0 +1,342 @@
+# The VM checks use public inputs only. Host evaluation also reads the private
+# nixos-private input, with a deploy key (see that job). desktop depends on the
+# private certus-infra module and stays local.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  vm-checks:
+    name: NixOS VM checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Enable and verify KVM
+        run: |
+          set -euo pipefail
+          # Before udevadm: its --name-match fails outright on a missing device,
+          # so this message could never say why.
+          if ! test -c /dev/kvm; then
+            echo "::error::This runner has no /dev/kvm (CPU virtualisation flag: $(grep -m1 -oE 'vmx|svm' /proc/cpuinfo || echo none)). Re-run the job."
+            exit 1
+          fi
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          # --settle: trigger only queues the change event, and the check below
+          # would otherwise race udev applying the rule.
+          sudo udevadm trigger --name-match=kvm --settle
+          if ! { test -r /dev/kvm && test -w /dev/kvm; }; then
+            echo "::error::/dev/kvm is not usable after the udev rule: $(stat -c '%A %U:%G' /dev/kvm)"
+            exit 1
+          fi
+          stat -c '%A %U:%G %n' /dev/kvm
+
+      # `id` so the check steps below can require that nix actually got
+      # installed. See the comment on `checks.printing-on-demand`.
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+        id: install-nix
+        with:
+          # No `accept-flake-config`: this flake carries no `nixConfig` (see the
+          # comment at the top of flake.nix for why it was deleted), and leaving
+          # the line would silently pre-authorise whatever `nixConfig` a future
+          # commit adds — extra-substituters, extra-trusted-public-keys,
+          # post-build-hook — on the one runner that also holds the cache write
+          # token. The substituter is armed by cachix-action's own `cachix use`,
+          # not by the flake.
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      # Pull + push our own cache. cachix-action registers a nix post-build-hook
+      # and pushes every path this job BUILDS, which drives both settings below.
+      #
+      #   SAFE TODAY, but by VALUE not by structure. This job builds exactly two
+      #   checks: `checks.fingerprint-pam` and `checks.printing-on-demand`. The
+      #   fingerprint node imports only ./modules/services/fingerprint.nix, and
+      #   its one user has no password at all. The printing nodes are that shape
+      #   again: only ./modules/services/printing.nix and a simulated printer that
+      #   takes jobs unauthenticated, no user password. Add a real credential to
+      #   either and this job starts publishing it, with no other signal.
+      #
+      #   READ THIS BEFORE ADDING A BUILD HERE. Every host's closure carries
+      #   unfree software that may not be redistributed, and desktop's also
+      #   carries certus-infra's Grafana admin password in plaintext, so any
+      #   host toplevel must NEVER be built in a pushing job: a host that joins
+      #   public CI goes in a job without this step.
+      - uses: cachix/cachix-action@5f2d7c5294214f71b873db4b969586b980625e71 # v17
+        with:
+          name: nicnixos
+          # Withhold the secret entirely on anything but `push`. `skipPush` alone
+          # does NOT do this: cachix-action runs `cachix authtoken` unconditionally
+          # whenever authToken is non-empty and only afterwards computes pushMode,
+          # so a PR job would finish with a persisted writable token in
+          # ~/.config/cachix/cachix.dhall that any later step could use with no
+          # token argument. Measured on run 33457632177 (a pull_request run with
+          # skipPush true): the step logged `cachix authtoken ***` -> "Written to
+          # /home/runner/.config/cachix/cachix.dhall", and only the POST step said
+          # "Pushing is disabled".
+          #
+          # Note the limit of this control: a same-repo PR runs the workflow file
+          # FROM the PR branch, so its author can simply delete these lines. It
+          # stops accidents and shrinks the window; it is not an insider boundary.
+          # A real one needs a GitHub Environment with required reviewers.
+          authToken: ${{ github.event_name == 'push' && secrets.CACHIX_AUTH_TOKEN || '' }}
+          # Belt: never cache a test VERDICT. A check's output IS its pass, so once
+          # a `vm-test-run-*` path is in a trusted signed cache, `nix build`
+          # substitutes it and the VM never boots again for that closure —
+          # demonstrated by accident: a hand-push once took this job, then building
+          # the since-removed fan-out check, from 9m20s to 39s, with the
+          # step at 0s and zero subtests run. It also means a single forged push
+          # would report success forever.
+          #
+          # Excluding verdicts costs little, because the time is in the build, not
+          # the run: measured on run 33453135443 (the since-removed fan-out
+          # check), the step spent 5m57s building the 68 closure paths
+          # cache.nixos.org lacks and only 2m43s running the VMs.
+          #
+          # This is a DENYLIST, and the name it keys on is COMPUTED, not a literal.
+          # At the pinned nixpkgs (`nixos/lib/testing/run.nix`) the output name is
+          # `"${kind}-test-run-${config.name}"`, where kind comes from the node
+          # types — so a check declared with `containers` rather than `nodes` is
+          # `container-test-run-…`, which `vm-test-run-` would not have matched.
+          # `test-run-` covers all three spellings (vm-, container-,
+          # container-and-vm-) and still cannot match the driver
+          # (`nixos-test-driver-…`) or anything in its closure.
+          #
+          # It still does not generalise beyond nixos tests: a future
+          # `checks.fmt = runCommand "alejandra-check" …` would have its verdict
+          # cached again with no signal. The --no-substitute step below is the half
+          # that does generalise. No leading dash — the post-build-hook interpolates
+          # this regex unquoted into `grep -vEe`.
+          pushFilter: 'test-run-'
+          skipPush: ${{ github.event_name != 'push' }}
+
+      - name: Evaluate the public checks
+        run: |
+          set -euo pipefail
+          nix --version
+          # `nix eval --raw` prints no trailing newline, so these need one each
+          # or the paths arrive concatenated onto one unreadable line.
+          nix eval --raw '.#checks.x86_64-linux.fingerprint-pam.drvPath'; echo
+          nix eval --raw '.#checks.x86_64-linux.printing-on-demand.drvPath'; echo
+
+      # Two commands, and the split is the structural guarantee that this check
+      # actually RUNS rather than being substituted:
+      #
+      #   1. Realise the check derivation's DIRECT REFERENCES with substitution, so
+      #      the expensive inputs come from a cache instead of being rebuilt.
+      #   2. Realise the check itself with --no-substitute, so the VM boots and the
+      #      subtests execute even if a cached verdict exists for this closure.
+      #
+      # It must be the drv's references, NOT just `.driver`. That was the first
+      # attempt and it is wrong in a way that only bites once the cache is warm:
+      # step 1 realises the driver's OUTPUT, and nix then fetches only that output's
+      # RUNTIME closure — 789 paths, which contains bash but NOT stdenv-linux
+      # (measured on the since-removed fan-out check, nixos-history#23). With stdenv
+      # missing and substitution forbidden, step 2 builds 542 derivations: the
+      # full stage0-posix bootstrap, hex0-seed through gcc-4.6.4, gcc-10.4.0,
+      # binutils, musl, glibc. That needs hours against a 30-minute job timeout,
+      # so the check would fail by timeout while still never booting a VM — the
+      # same outcome this step exists to prevent. Adding only stdenv-linux to that
+      # store drops it to exactly one derivation, which is how the cause was
+      # isolated.
+      #
+      # Guarded like the step below, for its reasons: without the condition, an
+      # evaluation error in printing-on-demand alone would fail the step above and
+      # skip this check too.
+      - name: checks.fingerprint-pam
+        if: ${{ !cancelled() && steps.install-nix.conclusion == 'success' }}
+        run: |
+          set -euo pipefail
+          drv=$(nix eval --raw '.#checks.x86_64-linux.fingerprint-pam.drvPath')
+          nix-store --query --references "$drv" | xargs -r nix-store --realise
+          nix build -L --no-link --no-substitute "$drv^*"
+
+      # Same two-command form, same reason. Both public checks live in this one
+      # job on purpose: the KVM guard above is a single gamble on a free runner,
+      # so splitting them into two jobs would roll that die twice for no gain and
+      # make a red badge the common case.
+      #
+      # How often it loses, measured rather than guessed (as of nixos-history#18,
+      # 2026-09-01): 6 of the last 26 settled runs of this workflow ended red at
+      # `Enable and verify KVM` (23%), and all 6 failed at exactly that step. Treat
+      # that as a floor, not the per-attempt rate — `gh run list` reports a run's
+      # FINAL conclusion, so reruns that eventually won are counted as successes.
+      # nixos-history#18's head lost three consecutive attempts before passing.
+      #
+      # The condition decouples this check from fingerprint-pam WITHOUT running it
+      # in a job that has no nix. Plain sequential steps would have let a
+      # fingerprint-pam regression abort the job and skip this check entirely,
+      # taking all signal from an unrelated test — the two are independent, and
+      # only the KVM gamble is shared. But `!cancelled()` alone was wrong: when the
+      # KVM guard fails, steps 4-7 are SKIPPED rather than failed, so the step here
+      # ran with no nix on PATH and produced a second red step reporting a check
+      # that never executed. Measured on run 33544209461, when this place held the
+      # since-removed nix-substitution-limit check: `Enable and verify KVM:
+      # failure`, install-nix `skipped`, and that step `failure`. That is actively
+      # misleading, because the standing advice for a red VM job is "look at
+      # whether step 3 failed, and if so nothing else ran".
+      #
+      # So: require the toolchain, not the sibling check. `conclusion` is 'skipped'
+      # for a step that never ran, so this covers both the KVM loss and any earlier
+      # setup failure, while still running when only `checks.fingerprint-pam` broke.
+      - name: checks.printing-on-demand
+        if: ${{ !cancelled() && steps.install-nix.conclusion == 'success' }}
+        run: |
+          set -euo pipefail
+          drv=$(nix eval --raw '.#checks.x86_64-linux.printing-on-demand.drvPath')
+          nix-store --query --references "$drv" | xargs -r nix-store --realise
+          nix build -L --no-link --no-substitute "$drv^*"
+
+  host-eval:
+    name: Host evaluation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+        with:
+          # No `accept-flake-config` here either — and this is the job where it
+          # matters most, because `Host evaluation` is the REQUIRED check. Left in,
+          # a future flake `nixConfig` adding extra-substituters or
+          # extra-trusted-public-keys would be auto-accepted here with no prompt and
+          # no signal, silently changing where the required check's inputs come from.
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      # No cachix step here on purpose: this job only EVALUATES, so it realises
+      # nothing to push, and evaluation needs flake inputs rather than built store
+      # paths, so pulling would not speed it up either. If a build is ever added
+      # to this job, re-read the secret warning on the cachix step above first.
+      # Nor any other cache (actions/cache, a saved Nix store): this job fetches
+      # nixos-private, and a cache saved here would carry its source to any run
+      # that can restore it, pull requests from forks included.
+
+      # Evaluating a host's toplevel catches the breakage that actually happens
+      # to this repo: module paths that moved or vanished, and nixpkgs attributes
+      # that were REMOVED or renamed without an alias. notebook had rotted
+      # silently — it imported two modules that no longer existed at those paths,
+      # and carried `du-dust` and `firefox-wayland` after upstream renamed them.
+      # Nothing built it, so nothing complained.
+      #
+      # Know the limits of eval, because this is a required check:
+      #   - A rename that leaves an ALIAS only warns, and exits 0. notebook is
+      #     green today while warning `hardware.opengl.enable` ->
+      #     `hardware.graphics.enable`. That rot class survives until the alias
+      #     is dropped upstream.
+      #   - A freeform systemd key is SILENTLY DROPPED. Measured: `AlowedCPUs`
+      #     for `AllowedCPUs` in a serviceConfig evaluates green, and the service
+      #     just loses its CPU pinning with no error anywhere, ever. Option NAMES
+      #     are checked (a misspelled option fails eval); keys inside a freeform
+      #     attrset are not.
+      #   - A fixed-output derivation is opaque until built, so `requireFile`
+      #     mistakes split two ways. Measured: a misspelled argument
+      #     (`hsah`) and a malformed SRI both FAIL eval here — but a wrong
+      #     `name`, or a well-formed-but-wrong `hash`, evaluate GREEN and only
+      #     fail when the host is really built. So this job validates the shape
+      #     of a `requireFile` pin, not the identity of the artifact it pins.
+      #   - Eval does not run build-time check derivations, so a host can be
+      #     green here and still fail to build. Demonstrated: adding a bogus
+      #     `services.postgresql.settings` key leaves this step green (exit 0)
+      #     and only fails when postgresql-configfile-check is built, with
+      #     `unrecognized configuration parameter`.
+      #
+      #     I tried to close that here by realising each host's `system.checks`
+      #     and REVERTED it, because the cost is not what it looks like. Warm it
+      #     takes 9s; cold on a hosted runner it spent 17 minutes compiling
+      #     Hyprland from source and hit the 20-minute timeout (run
+      #     33432543307). `ensure-all-wrappers-paths-exist` depends on every
+      #     wrapped program, so realising it drags in ~2870 derivations, and
+      #     notebook's Hyprland is not in the binary cache. This belongs on a
+      #     runner with a warm store, not here. The reproducer, if you want it,
+      #     names a host explicitly. Measured: the jq/xargs pipeline works in bash
+      #     but dies with "write of 161 bytes: Broken pipe" in nushell, which is
+      #     what this repo's owner uses, so both forms are given.
+      #       bash:
+      #         nix eval --json '.#nixosConfigurations.precision.config.system.checks' --apply 'cs: map (c: c.drvPath) cs' | jq -r '.[]' | xargs -r nix-store --realise
+      #       nushell:
+      #         nix eval --json '.#nixosConfigurations.precision.config.system.checks' --apply 'cs: map (c: c.drvPath) cs' | from json | each { |d| nix-store --realise $d }
+      #     (note `system.checks` is a LIST, so plain `nix build` on that
+      #     attribute path is rejected with "found a list".)
+      #
+      # No KVM needed, so this job is not subject to the runner KVM lottery the
+      # VM check depends on.
+      #
+      # NOT evaluated here, deliberately:
+      #   desktop   — genuinely consumes the private certus-infra input (its
+      #               observability module). Verified locally. Public CI would
+      #               need a second deploy key; we are not doing that.
+      #
+      # precision IS evaluated, including the private nixos-private module, after
+      # notebook. Its `requireFile` pin evaluates purely, so the pinned file never
+      # has to exist on a runner; only a real BUILD needs it, and that fails loudly
+      # with instructions if it is missing.
+      - name: Evaluate notebook
+        run: |
+          set -euo pipefail
+          nix eval --raw '.#nixosConfigurations.notebook.config.system.build.toplevel.drvPath'
+          echo
+
+      # nixos-private is a private repo (see flake.nix). A read-only deploy key on
+      # it is this repo's NIXOS_PRIVATE_DEPLOY_KEY secret. GitHub withholds secrets
+      # from pull requests opened from forks, so for those this step fails, after
+      # notebook has been evaluated, by design. github.com's host key is pinned from
+      # api.github.com/meta rather than taken on first use. `git ls-remote` proves
+      # the key works, failing with git's own message, which quotes nothing
+      # private: precision's evaluation below hides its messages.
+      #
+      # The flake.lock check keeps nixos-private free of inputs of its own: each one
+      # would be written into this public lock, URL included.
+      - name: Read access to nixos-private
+        env:
+          DEPLOY_KEY: ${{ secrets.NIXOS_PRIVATE_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          if ! jq -e '(.nodes["nixos-private"].inputs // {}) == {}' flake.lock >/dev/null; then
+            echo "::error::flake.lock records inputs of nixos-private, which publishes them. nixos-private must have none."
+            exit 1
+          fi
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "::error::NIXOS_PRIVATE_DEPLOY_KEY is not available to this run (a pull request from a fork?), so precision cannot be evaluated."
+            exit 1
+          fi
+          install -d -m 700 ~/.ssh
+          install -m 600 /dev/null ~/.ssh/nixos-private
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/nixos-private
+          echo 'github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl' >> ~/.ssh/known_hosts
+          printf 'Host github.com\n  IdentityFile ~/.ssh/nixos-private\n  IdentitiesOnly yes\n  BatchMode yes\n  StrictHostKeyChecking yes\n' >> ~/.ssh/config
+          git ls-remote ssh://git@github.com/nicolasauler/nixos-private.git HEAD >/dev/null
+
+      # precision's evaluation writes nothing to this PUBLIC log but its result.
+      # nix quotes the source it was evaluating in its errors and warnings
+      # (install-nix-action turns show-trace on), and for precision that source
+      # includes nixos-private, which exists to keep it unpublished. So its stderr
+      # is dropped, and a failure says only that it failed: reproduce it locally.
+      - name: Evaluate precision
+        run: |
+          set -euo pipefail
+          if ! nix eval --raw '.#nixosConfigurations.precision.config.system.build.toplevel.drvPath' 2>/dev/null; then
+            echo "::error::precision failed to evaluate. Its messages would quote nixos-private, so they are not shown; run the same nix eval locally."
+            exit 1
+          fi
+          echo

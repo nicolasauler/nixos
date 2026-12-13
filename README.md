@@ -1,0 +1,481 @@
+# nixos
+
+NixOS configs for three machines, plus the CI that keeps them from rotting.
+
+This repository restarted on 2026-12-13 from a clean snapshot. Its earlier
+history, pull requests and CI runs live in a private archive,
+`nicolasauler/nixos-history`. Comments here cite its pull requests as
+`nixos-history#N` and its CI runs by id.
+
+| flake attr | what it is | `nh` | in CI |
+|---|---|---|---|
+| `precision` | Meteor Lake laptop, the daily driver | yes | evaluated |
+| `notebook` | Intel laptop. Note its `hostName` is `nixos`, not `notebook` | **no** | evaluated |
+| `desktop` | AMD workstation | yes | **not** — see below |
+
+```
+nixos-rebuild switch --sudo --flake .#<attr>   # works everywhere
+nh os switch -a                          # only where the table says yes
+```
+
+The flake attr is what you pass to `--flake`, and it is not always the machine's
+hostname — see `notebook` above. Keep `--sudo` rather than running the command
+under sudo: it evaluates as you, and precision and desktop fetch private inputs
+with your SSH key, which root does not have.
+
+Desktop's scheduled cleanup uses only `programs.nh.clean`: weekly, with
+`--keep-since 7d --keep 10`. Leave `nix.gc.automatic` disabled to avoid competing
+cleanup policies.
+
+## Fresh clone, in order
+
+The first step is not optional: the pre-commit hook below runs `alejandra`, which
+comes from the flake's devShell and is in no host's `systemPackages`, so skipping it
+makes every commit fail.
+
+```
+direnv allow                     # loads .envrc -> `use flake` -> the devShell
+curl -LO https://github.com/pre-commit/pre-commit/releases/download/v4.0.1/pre-commit-4.0.1.pyz
+python pre-commit-4.0.1.pyz install
+```
+
+The devShell provides `alejandra`, `python3`, `actionlint` and `cachix`, and arms
+the `nicnixos` binary cache for commands run inside it. Read the push warning in
+`flake.nix` before using `cachix` — pushing the wrong closure publishes secrets to
+a public cache.
+
+`precision` and `desktop` also import `nixos-private`, a private flake input
+holding the host config that stays out of this public repo, so building either
+needs read access to it. Its README has precision's one-time setup.
+
+## Keyboard troubleshooting
+
+Keymapp uses the stock nixpkgs package. The old patchelf 0.19.2 workaround was
+removed after nixpkgs returned to 0.15.2 and stock Keymapp passed a GUI startup
+check; its version guard must not keep blocking host rebuilds.
+
+For a wired EK68, `can't read configurations, error -71` is a
+[USB protocol/enumeration failure](https://docs.kernel.org/driver-api/usb/error-codes.html),
+before input remapping. Try a known-good USB data cable and another direct
+motherboard port, without a hub. ZSA's vendor-specific udev permissions do not
+match the EK68. A rebuild that fails during evaluation activates no new settings.
+
+## Desktop lockouts
+
+NVIDIA monitor power-off disconnected Hyprland's Wayland clients while the
+session was locked, leaving the dead-locker screen. Hyprlock's first abort was a
+lost Wayland connection, not a PAM failure. This matches
+[Hyprland's open DPMS regression](https://github.com/hyprwm/Hyprland/discussions/16840).
+
+Desktop now keeps the five-minute password lock and black background, but no
+longer powers monitors off automatically. This is a workaround, not a graphics
+driver fix; laptop DPMS and suspend timers are unchanged.
+
+Home Manager uses the compositor and portal selected by NixOS, rather than
+installing a competing nixpkgs version ahead of them in `PATH`.
+
+Apply with `nixos-rebuild switch --sudo --flake .#desktop`, then restart
+`hypridle.service` with `systemctl --user restart hypridle.service`. Save your work
+and log out/in to use the aligned compositor package. Hardware DPMS must be
+tested in a disposable session before restoring automatic monitor power-off.
+
+## precision microphone keys
+
+`talkd` handles the Voyager's **F13**: hold to invert the default microphone's
+mute, release to restore, or tap under 250 ms to latch until the next press.
+**F14** is a separate, ordinary default-input mute toggle through `wpctl`; it
+does not send a command to talkd or change the speaker output.
+
+Use F14 before starting an F13 hold/latch cycle to establish the baseline:
+muted gives hold-to-talk; unmuted gives hold-to-mute. Each F14 press uses the
+current default input, including a newly selected headset. F14 is disabled
+while the screen is locked; an existing F13 cycle can still finish. If the
+cycle's microphone goes away mid-cycle (a headset dropping, PipeWire
+restarting), talkd sets it back to the baseline when it returns, also across
+a talkd restart.
+
+The accepted Oryx revision **JqpmQ/EeKlbD** assigns F13 to base top-right
+(formerly Caps Word). F14 is **hold Enter, press AltGr**; the owner chose this
+instead of Tab+top-right, which falls through to F13. The symbol layer also has
+F13 on minus and F15–F17 on slash/period/comma; F1–F12 are unchanged.
+Changing or switching this Nix configuration does not flash the keyboard.
+`talkd status` inspects the audio/lock setup without changing it.
+
+## Desktop status bar
+
+All three desktop hosts share `modules/programs/waybar/waybar.nix` and its
+Gruvbox stylesheet; laptop homes append the battery module.
+
+The package is nixpkgs' Waybar 0.15.0 built from
+[`nicolasauler/Waybar` `hyprland-ipc-reconnect`](https://github.com/nicolasauler/Waybar/tree/hyprland-ipc-reconnect).
+Hyprland drops an event-socket client once 64 events queue up behind it; while
+busy terminals animate their titles, a stall of about three seconds is enough.
+Stock Waybar never reconnected, so workspaces and the window title froze until
+a restart (a reload kept the dead connection). The fork reconnects and refreshes
+them, keeps the workspaces shown when Hyprland doesn't answer a refresh, and
+stops a destroyed workspace from coming back when its creation was still
+queued. It is built locally; drop the override once upstream Waybar reconnects.
+
+Workspaces and the focused window's title sit on the left. Everything else is
+right-aligned on one line: the hardware block (CPU, per-CPU strip, RAM, disk and
+precision's sensors), then microphone, output volume, network, clock, tray and,
+on laptops, battery. Text is bold 15px InconsolataGo Nerd Font Mono (Alacritty's
+family, registered with fontconfig on every host): blue labels, white values
+and a purple clock, date and time alike, in a 24px bar. Network text is capped
+at 26 characters and the click-to-toggle date is short. With those longest
+strings, ten workspaces and two tray icons, precision's right-aligned modules
+need about 1640px, so its 1920px and 2160px screens fit: the window title and
+network name shorten with `…` as needed before anything would clip. The 1080px
+portrait monitor that desktop and notebook configure still cuts off the right
+side. Nothing hides behind hover drawers:
+
+- CPU: overall utilization, **load** = 1-minute load average (tasks running,
+  waiting for a CPU or blocked on disk; not utilization and not divided by the
+  CPU count, so compare it with the 22 logical CPUs), and average reported
+  GHz. These help distinguish a busy build, a serial phase and reduced clocks.
+  The overall figure is native Waybar's, which adds guest (VM) time on top of
+  the user/nice time that already contains it: while virtual machines run, it
+  can read higher than the per-CPU strip.
+- Per-logical-CPU usage: one `▁`–`█` bar per observed CPU, all on one line;
+  the tooltip gives each bar's actual `cpuN` and exact percentage. More CPUs
+  lengthen the strip, never the bar's height. `waybar-cores` samples
+  `/proc/stat` every two seconds, handles hotplug by ID, excludes guest
+  double-counting and idle/iowait, and shows `?` for an invalid or
+  unestablished delta rather than fake idle time. It is a std-only Rust Waybar
+  child, not a service or per-update shell command.
+- RAM: used/total GiB continuously; available RAM and swap remain in the
+  tooltip. Click CPU, the strip or RAM for htop.
+- Root filesystem: used percentage and available bytes continuously. The
+  85%/95% thresholds change color, not visibility.
+- On precision: the identified coretemp package sensor and NVMe controller 0
+  composite temperature. Their stable device paths resolve the changing
+  `hwmonN` child at startup/reload. A path missing at startup/reload disables
+  that widget rather than falling back to an unrelated ACPI zone. If an
+  already-selected path disappears later, the native widget can retain its
+  last reading until reload. Other hosts' sensor paths are not guessed.
+  UI warning/critical thresholds are 90/100°C for CPU and 70/80°C for NVMe,
+  not claims about hardware shutdown limits.
+
+Network shows the interface and the Wi-Fi network, or the interface and `wired`;
+both addresses stay in its tooltip. With both connected, it shows the one
+carrying the default route (normally the wired link). The clock reads
+day/month; hovering shows the whole year with today highlighted, a click
+toggles the full date, right click switches between year and month, and
+scrolling moves through them. Laptop
+battery warnings start at 20% and become critical at 10%. Battery estimates
+remain in its tooltip. There is no GPU polling,
+fan/SMM probing, per-module rainbow or blinking. Reload Waybar if a driver
+re-enumerates its sensor paths.
+
+The microphone indicator is read-only:
+
+- **MIC MUTED**: the current default input is muted.
+- **MIC LIVE**: that input is unmuted, not proof that an application is recording.
+- **MIC ?**: the default input or its mute state is unavailable/synchronizing.
+
+`talkd waybar` supplies newline-delimited JSON using the same PipeWire
+Route/Props reader as F13. It starts unknown, updates on events, and reconnects
+after server loss without retaining a stale muted label. It never opens input
+devices, changes mute/volume, queries the compositor, writes restoration state
+or sends notifications. It runs only as a Waybar child, not another systemd
+service. Device text is escaped by Waybar, and clicking/scrolling this indicator
+does nothing.
+
+The bar follows the **default input**, not an active talkd cycle. If the default
+changes during an F13 hold/latch, that cycle stays on its original microphone.
+On precision, F14 remains the explicit baseline toggle before starting a cycle;
+the other hosts get the indicator without enabling talkd's keyboard controls.
+
+Output volume uses the native WirePlumber module: scroll adjusts it, click opens
+pavucontrol. Unlike the microphone stream, the native output widget does not
+reconnect after a PipeWire restart; reload Waybar then. Also reload after
+installing a changed bar configuration (Hyprland owns its launch):
+
+```nu
+pkill --signal USR2 waybar
+```
+
+This reloads the bar; `Super+B` only hides/shows it. A reload keeps the running
+Waybar binary, so a changed Waybar package needs a restart. Waybar itself hosts
+the tray's StatusNotifierWatcher, and both a reload and a restart replace it:
+apps that do not register again (Slack and 1Password here; nm-applet does)
+lose their tray icon until they are restarted.
+
+## precision keyboard reference
+
+Open **Super+D**, search **Voyager Keyboard Reference**, then search a function,
+key or alias such as `caps`, `F11`, `click`, `underscore` or `mirror`.
+The Rofi view shows the physical hold/tap recipe and layer. Escape closes it;
+Enter closes it when a result is selected. Neither executes an action, and
+accepting a row emits no row text. Auto-select is disabled so a single match
+stays visible. Symbol searches, including a literal `-`, are not negation filters.
+
+`voyager-help` reads the connected Voyager's USB **layout/revision and product**
+metadata, then generates the reference from that exact Oryx revision—not the
+latest saved layout. It reads no input events or raw-HID devices and runs only
+when opened. There is no hand-maintained list of user key positions.
+
+The first lookup of a revision needs network access. Its validated Oryx response
+is cached in `$XDG_CACHE_HOME/voyager-help/` (normally `~/.cache/voyager-help/`);
+subsequent lookups of that revision work offline. A changed revision selects its
+own cache. Missing, malformed or ambiguous keyboard identities, or an unavailable
+exact revision, produce an error rather than silently showing an older map.
+
+Recipes start from base with no held keys or latches. The generator follows
+momentary/move/toggle/default layer actions, whole-key precedence and held-key
+collisions. It describes tap/hold/double-tap/tap-hold actions and derives Shift
+symbols for the configured `us / altgr-intl` host layout. Coordinates identify
+physical positions even when base labels are repeated. Unknown actions/macros
+remain explicit; the bounded route search reports unresolved routes, not guesses.
+Friendly action names, search aliases and precision's F13/F14 host meanings live
+in the helper, but ordinary key positions and layer paths come from Oryx.
+Oryx custom labels such as “Prev Tab” are searchable aliases, not assumed
+executable semantics.
+
+Custom builds from `firmware/voyager` keep the Oryx serial and add
+`Voyager nic-swap-v1:<source fingerprint>` as the USB product. The same Nix
+derivation produces a reference profile, embedded in the matching helper.
+It binds the layout/revision, source pins and bytes, layer parameters and
+Voyager geometry. Selecting profile metadata does not build the firmware.
+
+For a recognized custom build, the helper applies Swap Hands before layer
+lookup and shows normal and mirrored recipes. It tracks physical holds and
+their mapped press positions to avoid recommending QMK cache collisions.
+Mirror/nav pedal routes require the matching daemon. Releasing only mirror
+preserves unrelated keyboard layers; ambiguous combined-pedal release paths
+are not used when separate/coalesced releases could produce different layers.
+
+Stock `Voyager` product metadata keeps the ordinary Oryx interpretation. Unknown
+custom products or mismatched serial/profile data are refused rather than
+silently interpreted as stock. **This is source identification, not hardware
+attestation:** a device can copy descriptors, and an unmarked custom build can
+still look stock. Arbitrary new C behavior also needs an updated semantic model.
+
+## precision under heavy builds
+
+Several Rust builds at once (agents each running `dev clippy`, `dev up` or
+`dev test`, at about 20 GiB apiece) used to fill all 62 GiB and freeze the desktop.
+Two limits now keep RAM for it:
+
+- Nix builds share one cap: `nix-daemon.service` may use 50 GiB, which leaves about
+  12 GiB for the desktop with Slack and Firefox open. At the cap the kernel OOM-kills
+  processes inside it, usually a compiler, instead of swapping. systemd does not
+  stop the rest of the unit on top of that, but which build loses is the kernel's
+  choice.
+- `dev test` compiles with cargo in the agent's own shell, outside that cap, so
+  earlyoom backs it up. When available memory falls below about 3 GiB it kills the
+  largest process by memory, system-wide: compilers, linkers and cargo count 3 GiB
+  bigger, Firefox, Slack and the agents 3 GiB smaller. These are biases, not tiers:
+  other work can be killed even while builds run. Hyprland, Xwayland, Waybar,
+  alacritty and zellij themselves are excluded. `journalctl -u earlyoom` names each
+  kill. earlyoom 1.9.0 needs upstream's fix for `--avoid` under `--sort-by-rss`, so
+  precision builds it with that patch. Once nixpkgs ships a newer earlyoom,
+  evaluation fails until the patch is dropped and the sizes above rechecked.
+
+A killed build fails and needs a rerun. Both limits apply on switch, no reboot
+needed.
+
+## SSH between desktop and precision
+
+Each machine takes SSH from the other over the tailnet, and from nothing else.
+
+- **desktop → precision:** `ssh precision`. precision's sshd accepts only `nic`,
+  only with desktop's key (its `~/.ssh/id_ed25519.pub`, the one it signs commits
+  with), and only from desktop's two tailnet addresses: no passwords, no root.
+  Port 22 is open on `tailscale0` only. desktop pins precision's host key, so the
+  first `ssh precision` doesn't ask to trust it.
+- **precision → desktop:** desktop's nftables rule accepts port 22 from
+  precision's tailnet address only, and you log in with desktop's password. That
+  rule only works with `services.openssh.openFirewall = false`: NixOS emits the
+  globally allowed ports before `extraInputRules`, so a global 22 would accept
+  everything ahead of it.
+
+On precision the restriction lives in sshd (`AllowUsers`), not in the firewall:
+tailscaled runs there in iptables mode and accepts everything arriving on
+`tailscale0` before NixOS's firewall sees it, so anything precision listens on is
+reachable from the whole tailnet. desktop's key is in
+`hosts/precision/configuration.nix`; the tailnet addresses, precision's tailnet
+name and its host key are in `nixos-private`. If desktop gets a new key, update
+the authorized key here. If either machine re-registers with Tailscale and gets
+new addresses (`tailscale status`), or the tailnet is renamed, update
+`nixos-private`: precision's `AllowUsers`, and desktop's nftables rule and the
+`hostNames` of its pin for precision.
+
+## AirPods in calls on precision
+
+When an app opens the AirPods' mic, WirePlumber switches them from music mode to
+headset mode, where one Bluetooth voice link carries both the mic and the call
+audio. PipeWire 1.6.9 breaks that mode for the rest of the session: once the
+AirPods go back to music mode while audio is still playing into them (you switch
+mics mid-call, or an app closes the mic), every later switch to headset mode comes
+up with a silent mic and dead call audio. PipeWire 1.6.11 has the two upstream
+fixes (pipewire!2997 and !3004), which precision used to patch into 1.6.9.
+Evaluation fails on any other PipeWire version until someone checks that it has
+them and checks bluez-loopback-mute.lua (below) against it.
+
+The AirPods' mic mute is the one the bar's MIC indicator, pavucontrol and F13/F14
+show and change. Stock WirePlumber 0.5.18 could hide a mute where none of them
+showed it (set just after the AirPods connected, it stayed on once headset mode
+started: the bar said LIVE, the call heard nothing) and could undo a mute set
+just before a headset switch. `hosts/precision/wireplumber/bluez-loopback-mute.lua`
+keeps the mute in the one place those tools use, keeps it across headset
+switches, and remembers the last one you set across reconnects (state in
+`~/.local/state/wireplumber/bluez-loopback-mute`). While you are muted, a new
+headset input is muted before an app can hear it. Gaps that remain: a mute or
+unmute sent in the very instant WirePlumber restores the routes at a headset
+switch, or one bluez5 rejects during a codec switch, can be lost (the tools then
+show what the mic does), and PipeWire (1.6.9 and 1.6.11 alike) can hand other
+programs the previous mute after a change (a cache race the script reads around;
+other programs can't). The script logs a warning when
+it mutes a headset input that came up live or moves a mute set on the loopback
+itself (`journalctl --user -u wireplumber -g bluez-loopback-mute`); its other
+corrections, such as keeping your mute over the one WirePlumber stored, show
+once you run `wpctl set-log-level "2,s-bluez-loopback-mute:I"`.
+Evaluation fails on any other WirePlumber version until someone checks the
+script against it.
+
+WirePlumber keeps its Bluetooth monitor for as long as it runs (its seat
+monitoring is off on precision). Since the NVIDIA driver, the kernel switches
+the console around every suspend, so the login session goes inactive and back;
+seat monitoring would then drop the AirPods and replace the Bluetooth monitor at
+each resume. Once, bluez-loopback-mute.lua kept the old monitor, and the AirPods
+connected to it but stayed missing from pavucontrol and Meet until WirePlumber
+restarted. If they ever go missing like that again:
+`systemctl --user restart wireplumber`, then reconnect the AirPods.
+
+If the mic still goes silent mid-call, rebuild the headset nodes: in
+pavucontrol's **Configuration** tab, switch the AirPods to another "Headset Head
+Unit" codec (CVSD, say), then back to the one you use; WirePlumber remembers the
+last one picked. Re-selecting the same entry does nothing.
+
+Firefox has listed two inputs both called "AirPods": one is the mic, the other
+records what plays in the AirPods (in testing, the second). Before relying on
+one in Meet, keep the call quiet and check that its level bar moves when you
+talk.
+
+## Voyager firmware build and flash
+
+Oryx remains the editor. Save and compile there, then from the firmware checkout:
+
+```sh
+nix run .#voyager-layout-update
+nix build .#voyager-firmware --out-link result-voyager
+```
+
+Review the fetched revision before flashing. Layer 6 must be entirely
+transparent; it activates the custom Swap Hands module. Layer 7 is an alias,
+not an Oryx layer: mirror plus navigation pedals request 7, which the hook
+expands to navigation 4 plus mirror 6. Mouse 5 is not combined by the pedals.
+The accepted layout puts navigation Shift on Tab and GUI/Ctrl/Alt on A/R/S,
+keeps mouse 5 unchanged, and uses equals/quote as keyboard mirror holds.
+
+After review, outside a call with all keys/pedals released:
+
+```sh
+systemctl --user stop foot-pedal talkd
+env NIXPKGS_ALLOW_UNFREE=1 nix run --impure nixpkgs#zapp -- flash result-voyager/*-swap.bin
+systemctl --user start foot-pedal talkd
+```
+
+Press the physical reset button when Zapp requests bootloader mode; wait for
+success before the last command. Use the local custom binary, not an Oryx URL
+or `zapp update`, which would install stock firmware. Keep the known-good stock
+binary and laptop keyboard available for recovery.
+
+**Flash before activating the alias-7 daemon.** Verify ordinary keys, mirror
+holds and F13/F14 first; merge only after the owner's explicit go, then rebuild
+and test mirror+nav together. Until that switch, use the matching preview
+`voyager-help` package for custom-firmware lookup, not the older installed helper.
+Rolling back NixOS does not reflash the keyboard; restoring stock firmware also
+requires stopping or rolling back the alias-7 daemon.
+
+Accepted QMK boundaries remain: wait for a layer-tap mirror hold to resolve
+(about 200 ms) before typing; keyboard/pedal layer bits are shared; do not hold
+a key through a mirror transition and then press its counterpart. For a stuck
+modifier, return to unmirrored base, hold its owning mod-tap past the tapping
+term, then release it.
+
+## CI
+
+Two jobs, and only one of them gates a merge.
+
+| job | required | needs KVM | what it does |
+|---|---|---|---|
+| `Host evaluation` | **yes** | no | evaluates `notebook`, `precision` toplevels |
+| `NixOS VM checks` | no | yes | builds and boots `checks.fingerprint-pam`, `checks.printing-on-demand` |
+
+`desktop` is absent from `Host evaluation` because it imports a private
+`certus-infra` module, so a public runner cannot evaluate it. That is tracked as
+real work, not an oversight; it needs a second deploy key, and an SSH host alias
+to offer it, since a deploy key opens one repo. precision imports the private
+`nixos-private`, which CI reads with a read-only deploy key: the
+`NIXOS_PRIVATE_DEPLOY_KEY` secret.
+
+**A red `NixOS VM checks` is usually not a regression.** GitHub's free runners hand
+out `/dev/kvm` unreliably: of the 51 settled runs of this workflow since
+2026-08-31, 9 ended red at `Enable and verify KVM` — and every red run in that
+window ended there, with every step after it skipped. Check that step first, and
+if it failed, `gh run rerun <id> --failed`. It is not a required check precisely
+because of this.
+
+What eval-only coverage does **not** catch, so you know what a green badge is worth:
+build-time check derivations never run, so a bogus `services.postgresql.settings`
+key is green until something builds it; an *aliased* nixpkgs rename only warns; a
+freeform systemd key typo like `AlowedCPUs` is silently dropped; and a wrong `name`
+or hash in a fixed-output derivation evaluates fine. Realising `system.checks` was
+tried to close this and reverted — warm it took 9s, cold it compiled Hyprland for 17
+minutes and hit the timeout.
+
+### Checks
+
+```
+nix build .#checks.x86_64-linux.fingerprint-pam          # public inputs only
+nix build .#checks.x86_64-linux.printing-on-demand       # public inputs only
+```
+
+Both boot real VMs and need `/dev/kvm`. `fingerprint-pam` takes about a minute
+warm; `printing-on-demand` waits out cupsd's idle timeout and takes nearly three.
+`fingerprint-pam` proves, against libfprint's virtual reader, that `polkit-1`
+accepts a fingerprint on its own and is the only PAM service that consults the
+reader. `printing-on-demand` proves, against CUPS's own IPP Everywhere
+simulator, that a printer announced over mDNS prints for an ordinary user with no
+driver and no queue, that no other host can reach CUPS or wake it, and that cupsd
+starts only when something prints and exits by itself afterwards, with the module's
+on-demand settings reverted as the control.
+
+**Never build a host toplevel in a job that pushes to a cache.** Every host's
+closure carries unfree software that may not be redistributed, and desktop's also
+carries `certus-infra`'s plaintext Grafana admin password.
+
+## Binary cache
+
+`cuda-maintainers.cachix.org` is intentionally absent from all host configurations.
+It served prebuilt CUDA packages, not GPU access; its endpoint now returns HTTP
+401. Removing it from NixOS does not remove a separate entry in
+`~/.config/nix/nix.conf`, which can override the system cache list. Remove both
+its URL and signing key there too. `nix config show` shows the effective settings;
+new Nix commands read the corrected user file without a rebuild.
+
+Pull needs nothing: it is armed by the devShell. Push happens from CI on merged
+code. If you ever need to push by hand, push only the two public checks' drivers
+(`.driver`, as in `flake.nix`), never the checks themselves, and read `flake.nix`
+first.
+
+Do not push a check's OUTPUT by hand. A check's output is its verdict, so once it is
+in a trusted signed cache `nix build` substitutes it and the test never runs again
+for that closure. That happened once here: a hand-pushed VM-test verdict took the
+CI job from 9m20s to 39s with zero subtests executed. The cache has since
+been purged, and two belts now prevent a recurrence — CI realises the check with
+`--no-substitute`, and `pushFilter` keeps `*-test-run-*` out of the cache — but
+there is no `cachix` CLI subcommand for deleting a path, so a mistake here needs the
+dashboard to undo.
+
+## desktop
+
+Three things that will mislead you here. `nh` reports "Activation (test) failed" on
+perfectly good switches, because an unrelated `tempo.service` from the private
+observability module fails every activation — judge with `systemctl is-active`, not
+`nh`'s exit code. `ping desktop` failing means nothing, because its nftables drops
+ICMP. And `bencher` is disabled in `flake.nix` on purpose: its `importCargoLock`
+fetches a crate from a legacy crates.io URL that now 403s, which blocks every
+desktop rebuild.
