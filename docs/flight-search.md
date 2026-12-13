@@ -256,8 +256,8 @@ outbound's returns with round-trip totals.
 ### 4.3 Miles
 
 - **seats.aero**
-  [docs: <https://docs.seats.aero/article/68-seatsaero-pro-api-access-limits-and-usage>,
-  <https://docs.seats.aero/article/80-does-seats-aero-support-latam-or-latam-pass-awards>]:
+  [docs: <https://docs.seats.aero/article/135-seats-aero-pro-api-access-limits-and-usage>,
+  supported programs: <https://seats.aero/skill.md>]:
   - Covers GOL Smiles and Azul Fidelidade, not LATAM Pass.
   - The Pro API is for personal, non-commercial use: 1,000 calls a day; cached search,
     bulk availability, trips and routes, with no live search; header
@@ -295,8 +295,8 @@ systemd timer, every 4 h (RandomizedDelaySec=45m, Persistent=true)
    │                      South America}; ~14 calls per run
    ├─ SQLite (WAL)        observations, baselines, alerts
    ├─ detect              rules A–D below
-   ├─ confirm             re-query each candidate on exact dates (fli or Kiwi);
-   │                      require within +10% AND the alert rule still holds
+   ├─ confirm             re-query at most 20 candidates per run on exact dates
+   │                      (fli or Kiwi); require within +10% AND the rule still holds
    └─ notify              Telegram bot or ntfy
 ```
 
@@ -358,7 +358,8 @@ fired.
 **Operations.**
 - **Host:** run it on a machine that stays in São Paulo and off VPN, since the deals and
   Explore pages pick the origin from the IP.
-- **Volume:** about 160 requests a day across Google and Kiwi.
+- **Volume:** about 160 discovery requests a day across Google and Kiwi, plus at most
+  20 confirmations per run, so at most about 280 a day before retries.
 - **Notifications:**
   - Telegram: `POST https://api.telegram.org/bot<TOKEN>/sendMessage` with `chat_id` and
     `text`.
