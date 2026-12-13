@@ -335,12 +335,14 @@ fn notifier(notices: mpsc::Receiver<Notice>, send: pw::channel::Sender<Msg>) {
 
 fn main() -> ExitCode {
     let mut args = env::args().skip(1);
-    match (args.next().as_deref(), args.next()) {
-        (None, _) => {}
-        (Some("status"), None) => return status::run(),
-        (Some("waybar"), None) => return waybar::run(),
+    match (args.next().as_deref(), args.next().as_deref(), args.next()) {
+        (None, _, _) => {}
+        (Some("status"), None, _) => return status::run(),
+        // The flag marks a host where talkd's F13/F14 keyboard controls exist.
+        (Some("waybar"), None, _) => return waybar::run(false),
+        (Some("waybar"), Some("--keyboard-controls"), None) => return waybar::run(true),
         _ => {
-            eprintln!("usage: talkd [status|waybar]");
+            eprintln!("usage: talkd [status|waybar [--keyboard-controls]]");
             return ExitCode::from(2);
         }
     }

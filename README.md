@@ -183,8 +183,9 @@ does nothing.
 
 The bar follows the **default input**, not an active talkd cycle. If the default
 changes during an F13 hold/latch, that cycle stays on its original microphone.
-On precision, F14 remains the explicit baseline toggle before starting a cycle;
-the other hosts get the indicator without enabling talkd's keyboard controls.
+On precision, F14 remains the explicit baseline toggle before starting a cycle.
+The other hosts get the indicator without talkd's keyboard controls, so their
+tooltip does not mention F13 or F14.
 
 Output volume uses the native WirePlumber module: scroll adjusts it, click opens
 pavucontrol. Unlike the microphone stream, the native output widget does not

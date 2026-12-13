@@ -42,4 +42,7 @@ in {
     -- No `locked` flag: do not add a new locked-screen unmute action.
     hl.bind("code:192", hl.dsp.exec_cmd("${lib.getExe' pkgs.wireplumber "wpctl"} set-mute @DEFAULT_AUDIO_SOURCE@ toggle"), { auto_consuming = true, ignore_mods = true })
   '';
+
+  # The bar's mic indicator mentions F13/F14 only on hosts that import this.
+  programs.waybar.settings.mainBar."custom/microphone".exec = "exec ${lib.getExe talkd} waybar --keyboard-controls";
 }

@@ -131,7 +131,8 @@ in {
         tooltip-format = "{free} available on {path}\n{used} / {total} used";
       };
       "custom/microphone" = {
-        exec = "exec ${lib.getExe talkd} waybar";
+        # Hosts with talkd's keyboard controls add --keyboard-controls (talkd's module).
+        exec = lib.mkDefault "exec ${lib.getExe talkd} waybar";
         return-type = "json";
         format = "${label "MIC"} {text}";
         escape = true;
