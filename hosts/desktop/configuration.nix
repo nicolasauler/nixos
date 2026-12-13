@@ -10,6 +10,7 @@
   imports = [
     # Include the results of the hardware scan.
     ./hardware-configuration.nix
+    ../../modules/services/audiobox-defaults.nix
     inputs.home-manager.nixosModules.default
     # Config kept out of this public repo (see flake.nix).
     inputs.nixos-private.nixosModules.desktop

@@ -15,6 +15,7 @@
     inputs.nixos-private.nixosModules.precision
     ../../modules/services/fingerprint.nix
     ../../modules/services/printing.nix
+    ../../modules/services/audiobox-defaults.nix
   ];
 
   # Bootloader.

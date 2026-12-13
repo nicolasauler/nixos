@@ -332,6 +332,33 @@ new addresses (`tailscale status`), or the tailnet is renamed, update
 `nixos-private`: precision's `AllowUsers`, and desktop's nftables rule and the
 `hostNames` of its pin for precision.
 
+## AudioBox USB 96 defaults
+
+`desktop` and `precision` select the AudioBox USB 96 as the explicit playback and
+recording default when WirePlumber starts with it connected, and whenever its endpoints
+reappear after reconnection or a profile change. `modules/services/audiobox-defaults.lua`
+updates WirePlumber's normal `default.configured.audio.sink/source` metadata; WirePlumber
+remembers each claim as the latest choice and keeps earlier choices as fallback.
+No writable state file is replaced by a Nix-store symlink.
+
+You can manually select another device while the AudioBox remains connected: unrelated
+rescans do not undo that choice. The next AudioBox reconnection or WirePlumber restart
+selects it again. When absent, normal fallback selection still works. Applications that
+explicitly target a particular device can keep doing so.
+
+The shared Nix module also gives its output/input session priorities of 1400/2400 for
+automatic selection. Both parts match the ALSA card name, not a port-specific path or
+transient node ID. Profiles, channels, sample rates, volume, mute, clock-driver priority
+and precision's existing Bluetooth policy are unchanged.
+
+The hook is checked against WirePlumber 0.5.19. An unreviewed version fails evaluation
+until its default-node events and component dependencies have been checked and the
+guard updated.
+
+The policy takes effect after the host's normal reviewed rebuild and a WirePlumber
+restart (for example, a reboot). Logging out alone may leave the user service running.
+Editing this module neither restarts audio nor changes the current session.
+
 ## AirPods in calls on precision
 
 When an app opens the AirPods' mic, WirePlumber switches them from music mode to
