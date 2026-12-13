@@ -1,5 +1,9 @@
 # The private observability module already owns Grafana, with a different HTTP
 # port and datasource list; reconcile those definitions before enabling this.
+# This flag does not enable its Loki, Tempo or Mimir backends. Their configured
+# HTTP ports must exist and match running services; without Loki's port,
+# datasource evaluation fails. Combining this datasource list with the private
+# module's also duplicates entries, even after resolving the HTTP-port conflict.
 {
   config,
   lib,

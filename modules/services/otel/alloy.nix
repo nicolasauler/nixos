@@ -1,3 +1,8 @@
+# Before enabling, free port 4317: the private observability setup reserves it
+# for another collector. This flag does not start its three backends: Loki on
+# HTTP 3100, Tempo on OTLP 14319 and Mimir on HTTP 3300 must be available.
+# The private Tempo receiver uses a different endpoint, so it cannot receive
+# these traces unchanged.
 {
   config,
   lib,
