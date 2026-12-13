@@ -293,15 +293,18 @@ Each machine takes SSH from the other over the tailnet, and from nothing else.
   globally allowed ports before `extraInputRules`, so a global 22 would accept
   everything ahead of it.
 
-The key's passphrase unlocks it locally; it is not nic's account password. After
-updating precision's checkout, apply the policy **on precision**:
+The key's passphrase unlocks it locally; it is not nic's account password. Before
+applying the policy, make sure that password works on precision (`sudo -k; sudo true`
+asks for it). Then, keeping an existing session or precision's own console open,
+apply it **on precision**:
 
 ```sh
 nixos-rebuild switch --sudo --flake /home/nic/nixos#precision
 ```
 
-Keep the current session open until a fresh login with both factors succeeds.
-Already authenticated connections are not re-authenticated by an sshd reload.
+The switch restarts sshd's listener; connections already open stay up. From
+desktop, open a fresh connection with `ssh -S none precision`: it must ask for the
+password after the key. Close the old session only once that works.
 
 On precision the restriction lives in sshd (`AllowUsers`), not in the firewall:
 tailscaled runs there in iptables mode and accepts everything arriving on
