@@ -39,6 +39,7 @@ in
       imports = [
         ../modules/services/fingerprint.nix
       ];
+      local.fingerprint.enable = true;
 
       # fprintd authorises callers through polkit; the laptop gets polkitd from
       # its desktop stack, this node has to say so.

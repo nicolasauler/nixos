@@ -2,6 +2,7 @@
 # your system.  Help is available in the configuration.nix(5) man page
 # and in the NixOS manual (accessible by running ‘nixos-help’).
 {
+  config,
   pkgs,
   inputs,
   ...
@@ -9,6 +10,7 @@
   imports = [
     # Include the results of the hardware scan.
     ./hardware-configuration.nix
+    ../../modules/services/zsa-udev.nix
     ../../modules/services/audiobox-defaults.nix
     inputs.home-manager.nixosModules.default
     # Config kept out of this public repo (see flake.nix).
@@ -20,6 +22,12 @@
     ../../modules/services/kanata-ek68.nix
     ../../modules/programs/steam.nix
   ];
+
+  # certus-infra's observability stack (flake.nix imports it): off. Its Tempo
+  # config predates Tempo 3 and fails on every activation, and its Mimir finds no
+  # address for its store-gateway ring. Turn it back on here once they are
+  # migrated.
+  certus.observability.enable = false;
 
   # Bootloader.
   boot.loader.systemd-boot.enable = true;
@@ -39,6 +47,8 @@
   # Without it tailscaled becomes the sole resolver in resolv.conf and all DNS
   # dies whenever it loses its upstream (link flap, resume, tailnet hiccup).
   services.resolved.enable = true;
+  # LLMNR answers name queries from anyone on the LAN; nothing here uses it.
+  services.resolved.settings.Resolve.LLMNR = false;
   networking.networkmanager.dns = "systemd-resolved";
 
   # Set your time zone.
@@ -79,29 +89,16 @@
     pulse.enable = true;
   };
 
-  security.sudo.extraRules = [
-    {
-      users = ["nic"];
-      commands = [
-        {
-          command = "/home/nic/certus/ninja.git/*/target/debug/ninja";
-          options = ["NOPASSWD" "SETENV"];
-        }
-        {
-          command = "/home/nic/certus/ninja.git/*/target/release/ninja";
-          options = ["NOPASSWD" "SETENV"];
-        }
-      ];
-    }
-  ];
-
   console.keyMap = "us";
 
   # Define a user account. Don't forget to set a password with ‘passwd’.
   users.users.nic = {
     isNormalUser = true;
     description = "nic";
-    extraGroups = ["networkmanager" "wheel" "docker" "uinput" "dialout"];
+    # Not docker: its socket is root without a password (use `sudo docker`, or
+    # rootless podman). Not input/uinput: nothing on desktop reads or injects
+    # input as nic, and the tablet driver gets /dev/uinput through uaccess.
+    extraGroups = ["networkmanager" "wheel" "dialout"];
     packages = with pkgs; [];
   };
 
@@ -116,7 +113,13 @@
     backupFileExtension = "backup";
   };
 
-  virtualisation.docker.enable = true;
+  virtualisation.docker = {
+    enable = true;
+    # A published port binds 127.0.0.1 unless the container asks for another
+    # address: Docker's own forwarding rules would otherwise put it on the LAN and
+    # the tailnet past this host's firewall.
+    daemon.settings.ip = "127.0.0.1";
+  };
   virtualisation.podman.enable = true;
 
   # List packages installed in system profile. To search, run:
@@ -165,34 +168,60 @@
 
   # List services that you want to enable:
 
-  # Enable the OpenSSH daemon.
-  services.openssh.enable = true;
-  # Port 22 only through the input rules nixos-private adds, which accept it from
-  # precision's tailnet address and drop it from everywhere else. The module's
-  # default (true) adds 22 to the global allowed ports, and NixOS's nftables
-  # firewall emits those accepts before extraInputRules, so that drop was never
-  # reached.
-  services.openssh.openFirewall = false;
-  services.tailscale.enable = true;
+  # SSH from precision, and only from precision: the mirror of precision's sshd.
+  # Three gates, all required. The firewall rules nixos-private adds accept port 22
+  # on tailscale0 from precision's tailnet addresses and drop it from everywhere
+  # else; sshd's AllowUsers (also nixos-private) admits nic from those addresses
+  # alone; and login takes precision's key AND nic's account password.
+  services.openssh = {
+    enable = true;
+    # The module's default (true) adds 22 to the global allowed ports, and NixOS's
+    # nftables firewall emits those accepts before extraInputRules, so the drop
+    # would never be reached.
+    openFirewall = false;
+    # Keys only from users.users.nic below, never from ~/.ssh/authorized_keys.
+    authorizedKeysInHomedir = false;
+    settings = {
+      # Comma-separated methods are both required, not alternatives.
+      AuthenticationMethods = "publickey,password";
+      PasswordAuthentication = true;
+      KbdInteractiveAuthentication = false;
+      PermitRootLogin = "no";
+    };
+  };
+  # precision's ~/.ssh/id_ed25519.pub.
+  users.users.nic.openssh.authorizedKeys.keys = [
+    "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOvd+vu/N2gNxGjdAbEnzV7sUH1zmCYpQW61LzY6WiEj"
+  ];
+  # nixos-private sets AllowUsers; without it, sshd here would take precision's
+  # key from anywhere the firewall lets through, and evaluation would not notice.
+  assertions = [
+    {
+      assertion = config.services.openssh.settings.AllowUsers != null;
+      message = "desktop: services.openssh.settings.AllowUsers is unset. nixos-private sets it to precision's tailnet addresses.";
+    }
+  ];
+  services.tailscale = {
+    enable = true;
+    # Tailscale's own SSH server would answer port 22 on the tailnet itself, past
+    # sshd and all three gates. It is a persisted setting, so state it here.
+    extraSetFlags = ["--ssh=false"];
+  };
   # precision accepts SSH from this host's tailnet addresses, and nixos-private
   # pins its host key, under its tailnet name and addresses, so `ssh precision`
   # never asks to trust it.
 
-  # Open ports in the firewall.
+  # No port is open but SSH from precision (nixos-private).
   networking.nftables.enable = true;
-  networking.firewall = {
+  networking.firewall.enable = true;
+  # Password guesses reach sshd only after precision's key, so the limit can be
+  # generous to typos: ten failures in ten minutes ban the address for ten, and
+  # each repeat ban lasts longer.
+  services.fail2ban = {
     enable = true;
-    # allowedTCPPorts = [8000 9000];
-    extraInputRules = ''
-      ip saddr 192.168.15.0/24 tcp dport 9000 accept comment "only on local network"
-      tcp dport 9000 drop comment "drop all other accesses to port 9000"
-    '';
+    maxretry = 10;
+    bantime-increment.enable = true;
   };
-  services.fail2ban.enable = true;
-  # networking.firewall.allowedTCPPorts = [ ... ];
-  # networking.firewall.allowedUDPPorts = [ ... ];
-  # Or disable the firewall altogether.
-  # networking.firewall.enable = false;
 
   # This value determines the NixOS release from which the default
   # settings for stateful data, like file locations and database versions
@@ -252,12 +281,9 @@
     flake = "/home/nic/nixos";
   };
 
+  # Loads the uinput module. Nothing here needs nic in its group: the tablet driver
+  # gets /dev/uinput through uaccess (OpenTabletDriver's udev rules).
   hardware.uinput.enable = true;
-  users.groups.uinput.members = ["nic"];
-  users.groups.input.members = ["nic"];
-
-  ## ZSA Voyager
-  hardware.keyboard.zsa.enable = true;
 
   fonts = {
     packages = with pkgs; [
@@ -305,11 +331,12 @@
   # };
 
   nix.settings = {
-    trusted-users = [
-      "nic"
-    ];
+    # Not nic: a trusted user can do anything root can through the Nix daemon,
+    # without sudo's password. The repo's own cache is trusted instead, so the
+    # devShell's extra-substituter keeps working for an untrusted user.
     trusted-substituters = [
       "https://cache.nixos.org/"
+      "https://nicnixos.cachix.org"
     ];
     substituters = [
       "https://hyprland.cachix.org"
@@ -320,6 +347,7 @@
       "hyprland.cachix.org-1:a7pgxzMz7+chwVL3/pzj6jIBMioiJM7ypFP8PwtkuGc="
       "devenv.cachix.org-1:w1cLUi8dv3hnoSPGAuibQv+f9TZLr6cv/Hm9XgU50cw="
       "nix-community.cachix.org-1:mB9FSh9qf2dCimDSUo8Zy7bkq5CX+/rkCWyvRCYg3Fs="
+      "nicnixos.cachix.org-1:360nRdjlB+ydcwCGF3V17ojXcvyWqz/SJ3hTarX6Pqs="
     ];
   };
 }

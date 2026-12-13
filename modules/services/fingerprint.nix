@@ -16,14 +16,24 @@
 # Hardware drivers stay with the host (hosts/precision: Dell ControlVault 3+ TOD
 # module). Keeping this module driver-agnostic is what lets the VM test run stock
 # fprintd, whose libfprint carries the virtual drivers; libfprint-tod does not.
-{lib, ...}: {
+#
+# Off unless `local.fingerprint.enable`. The PAM default below stays on either
+# way: it only matters while fprintd runs, and then it is what keeps every service
+# but polkit-1 keyboard-only.
+{
+  config,
+  lib,
+  ...
+}: {
+  options.local.fingerprint.enable = lib.mkEnableOption "fingerprint unlock for polkit (1Password's system authentication), and nothing else";
+
   options.security.pam.services = lib.mkOption {
     type = lib.types.attrsOf (lib.types.submodule {
       config.fprintAuth = lib.mkDefault false;
     });
   };
 
-  config = {
+  config = lib.mkIf config.local.fingerprint.enable {
     services.fprintd.enable = true;
     security.pam.services.polkit-1.fprintAuth = true;
   };

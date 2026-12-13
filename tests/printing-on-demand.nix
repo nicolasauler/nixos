@@ -85,6 +85,7 @@
       avahiAfterAddresses
       extra
     ];
+    local.printing.discovery.enable = true;
     # precision's resolver, so NSS has precision's hosts order and resolved is
     # there to be a second mDNS stack
     services.resolved.enable = true;

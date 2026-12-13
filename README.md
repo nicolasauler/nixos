@@ -293,44 +293,86 @@ needed.
 
 ## SSH between desktop and precision
 
-Each machine takes SSH from the other over the tailnet, and from nothing else.
+Each machine takes SSH from the other over the tailnet, and from nothing else. Both
+directions have the same three gates, and a login must pass all of them:
 
-- **desktop → precision:** `ssh precision`. precision's sshd accepts only `nic`,
-  only from desktop's two tailnet addresses, and requires **both** desktop's key
-  (its `~/.ssh/id_ed25519.pub`, also used to sign commits) **and nic's account
-  password**. `AuthenticationMethods = "publickey,password"` makes them mandatory
-  in sequence; neither key-only nor password-only login works. Root login is off.
-  Port 22 is open on `tailscale0` only. desktop pins precision's host key, so the
-  first `ssh precision` doesn't ask to trust it.
-- **precision → desktop:** desktop's nftables rule accepts port 22 from
-  precision's tailnet address only, and you log in with desktop's password. That
-  rule only works with `services.openssh.openFirewall = false`: NixOS emits the
-  globally allowed ports before `extraInputRules`, so a global 22 would accept
-  everything ahead of it.
+1. **Firewall:** nftables accepts port 22 on `tailscale0` from the other machine's
+   two tailnet addresses and drops it from everywhere else. Both hosts use NixOS's
+   nftables firewall, whose own table drops the packet even after tailscaled's
+   rules accept it, and `services.openssh.openFirewall = false`, because NixOS
+   emits globally allowed ports before `extraInputRules`.
+2. **sshd's `AllowUsers`:** `nic`, from those addresses only. Evaluation refuses a
+   host where it is unset.
+3. **Key and password:** `AuthenticationMethods = "publickey,password"` requires
+   the other machine's key and then nic's account password; neither alone logs in.
+   Keys come only from the config (`authorizedKeysInHomedir = false`), and root
+   login is off.
 
-The key's passphrase unlocks it locally; it is not nic's account password. Before
-applying the policy, make sure that password works on precision (`sudo -k; sudo true`
-asks for it). Then, keeping an existing session or precision's own console open,
-apply it **on precision**:
+- **desktop → precision:** `ssh precision`, with desktop's `~/.ssh/id_ed25519.pub`
+  (also its commit signing key).
+- **precision → desktop:** `ssh desktop`, with precision's `~/.ssh/id_ed25519.pub`.
+  fail2ban bans precision's address after ten failed passwords in ten minutes,
+  for ten minutes and longer on each repeat.
+
+Tailscale's own SSH server is off on both (`tailscale set --ssh=false`, stated in
+the config because it is a setting tailscaled keeps): it would answer port 22 on
+the tailnet past all three gates.
+
+The key's passphrase unlocks the key locally; it is not nic's account password.
+Before switching a machine to this policy, make sure nic's password works on it
+(`sudo -k; sudo true` asks for it). Then switch it from its own console, or keep a
+session to it open:
 
 ```sh
-nixos-rebuild switch --sudo --flake /home/nic/nixos#precision
+nixos-rebuild switch --sudo --flake /home/nic/nixos#<host>
 ```
 
-The switch restarts sshd's listener; connections already open stay up. From
-desktop, open a fresh connection with `ssh -S none precision`: it must ask for the
-password after the key. Close the old session only once that works.
+The switch restarts sshd's listener; connections already open stay up. From the
+other machine, open a fresh connection with `ssh -S none <host>`: it must ask for
+the password after the key. Close the old session only once that works.
 
-On precision the restriction lives in sshd (`AllowUsers`), not in the firewall:
-tailscaled runs there in iptables mode and accepts everything arriving on
-`tailscale0` before NixOS's firewall sees it, so anything precision listens on is
-reachable from the whole tailnet. desktop's key is in
-`hosts/precision/configuration.nix`; the tailnet addresses, precision's tailnet
-name and its host key are in `nixos-private`. If desktop gets a new key, update
-the authorized key here. If either machine re-registers with Tailscale and gets
-new addresses (`tailscale status`), or the tailnet is renamed, update
-`nixos-private`: precision's `AllowUsers`, and desktop's nftables rule and the
-`hostNames` of its pin for precision.
+Both keys are in the host configs here. The tailnet addresses, precision's tailnet
+name and its host key are in `nixos-private`. If a machine gets a new key, update
+the authorized key in the other one's config. If either machine re-registers with
+Tailscale and gets new addresses (`tailscale status`), or the tailnet is renamed,
+update `nixos-private`: both hosts' `AllowUsers` and firewall rules, and the
+`hostNames` of desktop's pin for precision.
+
+## Security baseline
+
+On both machines, code running as nic is not root without sudo's password:
+
+- nic is not a Nix trusted user. The repo's cache (`nicnixos`) is a trusted
+  substituter instead, so the devShell's cache keeps working; copying store paths
+  to a machine (`nix copy --to`) needs root there now.
+- desktop: no passwordless sudo rules, and nic is not in the `docker` group (`sudo
+  docker`, or rootless podman). A container port binds 127.0.0.1 unless it names
+  another address. Nothing on desktop needs nic in `input`/`uinput`.
+- precision keeps nic in `input`/`uinput`: talkd and the foot pedal need them, so
+  nic's processes can read and inject keystrokes there.
+
+Also on both: LLMNR is off, and ZSA keyboards get flashing and live-training
+access for the seat's user only (`modules/services/zsa-udev.nix`) instead of
+nixpkgs' world-writable rule. On precision, PostgreSQL listens on localhost only,
+with `peer` logins on its socket and passwords over TCP; the fingerprint reader is
+off (`local.fingerprint.enable`); and printer discovery is off, see below.
+
+Neither disk is encrypted yet.
+
+## Printing on precision
+
+CUPS runs on demand and prints to network printers it finds over mDNS, but that
+discovery is off by default: it means Avahi listening on every network the laptop
+joins, where anyone can announce a printer. Turn it on for the session that
+needs it, and back off with the next switch or reboot:
+
+```sh
+nh os test -H precision-printing
+```
+
+`modules/services/printing.nix` explains the rest. A printer added by URI
+(`lpadmin -p NAME -E -v ipp://ADDRESS/ipp/print -m everywhere`) prints without
+discovery.
 
 ## AudioBox USB 96 defaults
 
@@ -502,8 +544,7 @@ starts only when something prints and exits by itself afterwards, with the modul
 on-demand settings reverted as the control.
 
 **Never build a host toplevel in a job that pushes to a cache.** Every host's
-closure carries unfree software that may not be redistributed, and desktop's also
-carries `certus-infra`'s plaintext Grafana admin password.
+closure carries unfree software that may not be redistributed.
 
 ## Binary cache
 
@@ -530,12 +571,17 @@ dashboard to undo.
 
 ## desktop
 
-Two things that will mislead you here. `nh os switch` reports "Activation (test)
-failed" on every switch, because an unrelated `tempo.service` from the private
-observability module fails every activation. The new system is running anyway,
-but `nh` stops before registering it and before the bootloader, so a reboot brings
-back the previous boot entry. Run `nh os boot` to make it the boot default, without
-changing the checkout in between, and only when both hold:
+certus-infra's observability stack (Grafana, Tempo, Mimir, Pyroscope) is imported
+but off: `certus.observability.enable = false` in desktop's configuration. Its
+Tempo config predates Tempo 3, and its Mimir finds no address for its
+store-gateway ring.
+
+With it on, one thing will mislead you. `nh os switch` reports "Activation (test)
+failed" on every switch, because `tempo.service` fails every activation. The new
+system is running anyway, but `nh` stops before registering it and before the
+bootloader, so a reboot brings back the previous boot entry. Run `nh os boot` to
+make it the boot default, without changing the checkout in between, and only when
+both hold:
 
 - the only error in `nh os switch -a --show-activation-logs` is `tempo.service`
   failing;
@@ -578,10 +624,13 @@ the older commented port-3030 configuration. The Promtail block was dropped,
 not extracted: the pinned nixpkgs removed that end-of-life service. Alloy already
 provides log forwarding to Loki, but does not reproduce Promtail's journal scrape.
 
-These are the preserved local settings, not overrides for desktop's private
-observability module. Grafana and Tempo have conflicting definitions there;
-Mimir configures the same existing service; Loki's gRPC listener conflicts with
-the private profiler. Reconcile ownership and listeners before enabling them.
-An evaluation that succeeds does not prove the services can start or communicate.
-PostgreSQL retains local `trust` authentication, so its initial role has no
-password.
+These are the preserved local settings, not overrides for certus-infra's
+observability module, should it be turned back on. Grafana and Tempo have
+conflicting definitions there; Mimir configures the same existing service; Loki's
+gRPC listener conflicts with the private profiler. Reconcile ownership and
+listeners before enabling them. An evaluation that succeeds does not prove the
+services can start or communicate.
+
+`local.postgresql` is the development database precision runs: localhost only,
+`peer` logins on its socket and passwords over TCP. The module's comment says how
+to set the role's password.
