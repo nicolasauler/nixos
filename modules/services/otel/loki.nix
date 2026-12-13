@@ -1,5 +1,5 @@
 # Keep the OTel Loki on port 3100 rather than the older port-3030 configuration.
-# Promtail reads this Loki HTTP port, so both collectors share one log store.
+# Alloy ships logs to this single local store; the retired Promtail block is gone.
 # Its gRPC port conflicts with the private observability profiler; reconcile
 # those listeners before enabling this module.
 {

@@ -558,14 +558,14 @@ Ollama service, or remove the flag to return to its disabled default.
 
 The flags are `local.otel.{alloy,grafana,loki,tempo,mimir}.enable`,
 `local.prometheus.enable` (including its node exporter and scrape job),
-`local.promtail.enable`, `local.postgresql.enable`, `local.ollama.enable`,
-`local.kanata-ek68.enable` and `local.steam.enable`. Each flag guards its whole
+`local.postgresql.enable`, `local.ollama.enable`, `local.kanata-ek68.enable`
+and `local.steam.enable`. Each flag guards its whole
 configuration, including Alloy's config file and systemd adjustments.
 
 There is one Loki definition: the OTel configuration on HTTP port 3100 replaces
-the older commented port-3030 configuration. Promtail reads that port rather than
-copying it; enable `local.otel.loki` alongside `local.promtail`, or evaluation
-refuses the incomplete pair.
+the older commented port-3030 configuration. The Promtail block was dropped,
+not extracted: the pinned nixpkgs removed that end-of-life service. Alloy already
+provides log forwarding to Loki, but does not reproduce Promtail's journal scrape.
 
 These are the preserved local settings, not overrides for desktop's private
 observability module. Grafana and Tempo have conflicting definitions there;

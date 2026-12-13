@@ -15,7 +15,6 @@
     inputs.nixos-private.nixosModules.desktop
     ../../modules/services/otel
     ../../modules/services/prometheus.nix
-    ../../modules/services/promtail.nix
     ../../modules/services/postgresql.nix
     ../../modules/services/ollama.nix
     ../../modules/services/kanata-ek68.nix
