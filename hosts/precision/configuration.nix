@@ -190,10 +190,10 @@
   # mode on this host and inserts its ts-input chain first in INPUT, and that chain
   # accepts everything arriving on tailscale0 before nixos-fw sees it, so no
   # nixos-fw rule can tell tailnet peers apart. AllowUsers admits nic from desktop's
-  # two tailnet addresses and nobody else, with keys only; nixos-private sets it,
-  # with the rule on desktop's side, so the addresses stay out of this repo. The
-  # one key is desktop's ~/.ssh/id_ed25519.pub, the key it also signs its commits
-  # with: GitHub's signing key "nixos-desktop",
+  # two tailnet addresses and nobody else, requiring both its key and nic's account
+  # password; nixos-private sets it, with the rule on desktop's side, so the
+  # addresses stay out of this repo. The key is desktop's ~/.ssh/id_ed25519.pub,
+  # also used to sign commits: GitHub's signing key "nixos-desktop",
   # SHA256:IZenfG+5O7P181YXNgh4sUcfkvf64IsjKPDvsS3zQSg.
   services.openssh = {
     enable = true;
@@ -202,7 +202,9 @@
     # Keys only from users.users.nic below, never from ~/.ssh/authorized_keys.
     authorizedKeysInHomedir = false;
     settings = {
-      PasswordAuthentication = false;
+      # Comma-separated methods are both required, not alternatives.
+      AuthenticationMethods = "publickey,password";
+      PasswordAuthentication = true;
       KbdInteractiveAuthentication = false;
       PermitRootLogin = "no";
     };

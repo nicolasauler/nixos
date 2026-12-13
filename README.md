@@ -281,8 +281,10 @@ needed.
 Each machine takes SSH from the other over the tailnet, and from nothing else.
 
 - **desktop → precision:** `ssh precision`. precision's sshd accepts only `nic`,
-  only with desktop's key (its `~/.ssh/id_ed25519.pub`, the one it signs commits
-  with), and only from desktop's two tailnet addresses: no passwords, no root.
+  only from desktop's two tailnet addresses, and requires **both** desktop's key
+  (its `~/.ssh/id_ed25519.pub`, also used to sign commits) **and nic's account
+  password**. `AuthenticationMethods = "publickey,password"` makes them mandatory
+  in sequence; neither key-only nor password-only login works. Root login is off.
   Port 22 is open on `tailscale0` only. desktop pins precision's host key, so the
   first `ssh precision` doesn't ask to trust it.
 - **precision → desktop:** desktop's nftables rule accepts port 22 from
@@ -290,6 +292,16 @@ Each machine takes SSH from the other over the tailnet, and from nothing else.
   rule only works with `services.openssh.openFirewall = false`: NixOS emits the
   globally allowed ports before `extraInputRules`, so a global 22 would accept
   everything ahead of it.
+
+The key's passphrase unlocks it locally; it is not nic's account password. After
+updating precision's checkout, apply the policy **on precision**:
+
+```sh
+nixos-rebuild switch --sudo --flake /home/nic/nixos#precision
+```
+
+Keep the current session open until a fresh login with both factors succeeds.
+Already authenticated connections are not re-authenticated by an sshd reload.
 
 On precision the restriction lives in sshd (`AllowUsers`), not in the firewall:
 tailscaled runs there in iptables mode and accepts everything arriving on
