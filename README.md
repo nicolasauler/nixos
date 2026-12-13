@@ -530,16 +530,20 @@ dashboard to undo.
 
 ## desktop
 
-Three things that will mislead you here. `nh os switch` reports "Activation (test)
+Two things that will mislead you here. `nh os switch` reports "Activation (test)
 failed" on every switch, because an unrelated `tempo.service` from the private
 observability module fails every activation. The new system is running anyway,
 but `nh` stops before registering it and before the bootloader, so a reboot brings
-back the previous boot entry. Switch with `nh os switch -a --show-activation-logs`:
-when the only error in its output is `tempo.service` failing, run `nh os boot` from
-the same checkout to make the new system the boot default. `systemctl --failed`
-cannot tell you that, since a failed activation script or user activation leaves no
-failed unit. After any other error, fix it and switch again instead: `nh os boot`
-skips activation, so it would make a broken system the boot default without
-noticing. `ping desktop` failing means nothing, because its nftables drops ICMP.
+back the previous boot entry. Run `nh os boot` to make it the boot default, without
+changing the checkout in between, and only when both hold:
+
+- the only error in `nh os switch -a --show-activation-logs` is `tempo.service`
+  failing;
+- `systemctl --user status nixos-activation.service` shows it active since the
+  switch, not failed. The switch's own output does not report your user activation.
+
+After any other failure, fix it and switch again instead: `nh os boot` skips
+activation, so it would make a broken system the boot default without noticing.
+
 And `bencher` is disabled in `flake.nix` on purpose: its `importCargoLock` fetches a
 crate from a legacy crates.io URL that now 403s, which blocks every desktop rebuild.
