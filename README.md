@@ -547,3 +547,41 @@ activation, so it would make a broken system the boot default without noticing.
 
 And `bencher` is disabled in `flake.nix` on purpose: its `importCargoLock` fetches a
 crate from a legacy crates.io URL that now 403s, which blocks every desktop rebuild.
+
+### Optional local services
+
+Desktop imports the opt-in modules under `modules/services/otel/`,
+`modules/services/` and `modules/programs/steam.nix`. Every `local.*.enable`
+option defaults to false; importing them changes no running service. For example,
+add `local.ollama.enable = true;` to desktop's configuration to select the CUDA
+Ollama service, or remove the flag to return to its disabled default.
+
+The flags are `local.otel.{alloy,grafana,loki,tempo,mimir}.enable`,
+`local.prometheus.enable` (including its node exporter and scrape job),
+`local.postgresql.enable`, `local.ollama.enable`, `local.kanata-ek68.enable`
+and `local.steam.enable`. Each flag guards its whole
+configuration, including Alloy's config file and systemd adjustments.
+
+Grafana's flag does not enable its Loki, Tempo or Mimir backends: all three must
+exist at the configured HTTP endpoints. Without Loki's configured port, its
+datasource evaluation fails. Combining the local and private Grafana
+provisioning also duplicates datasource entries; changing a listener alone is
+not enough.
+
+Before enabling Alloy, free port 4317, which the private observability setup
+reserves for another collector. Its destinations must also exist: Loki HTTP
+3100, Tempo OTLP 14319 and Mimir HTTP 3300. The private Tempo receiver uses a
+different endpoint, so the preserved Alloy configuration does not reach it.
+
+There is one Loki definition: the OTel configuration on HTTP port 3100 replaces
+the older commented port-3030 configuration. The Promtail block was dropped,
+not extracted: the pinned nixpkgs removed that end-of-life service. Alloy already
+provides log forwarding to Loki, but does not reproduce Promtail's journal scrape.
+
+These are the preserved local settings, not overrides for desktop's private
+observability module. Grafana and Tempo have conflicting definitions there;
+Mimir configures the same existing service; Loki's gRPC listener conflicts with
+the private profiler. Reconcile ownership and listeners before enabling them.
+An evaluation that succeeds does not prove the services can start or communicate.
+PostgreSQL retains local `trust` authentication, so its initial role has no
+password.
