@@ -530,10 +530,12 @@ dashboard to undo.
 
 ## desktop
 
-Three things that will mislead you here. `nh` reports "Activation (test) failed" on
-perfectly good switches, because an unrelated `tempo.service` from the private
-observability module fails every activation — judge with `systemctl is-active`, not
-`nh`'s exit code. `ping desktop` failing means nothing, because its nftables drops
-ICMP. And `bencher` is disabled in `flake.nix` on purpose: its `importCargoLock`
-fetches a crate from a legacy crates.io URL that now 403s, which blocks every
-desktop rebuild.
+Three things that will mislead you here. `nh os switch` reports "Activation (test)
+failed" on every switch, because an unrelated `tempo.service` from the private
+observability module fails every activation. The new system is running anyway
+(judge with `systemctl is-active`, not `nh`'s exit code), but `nh` stops before
+adding it to the bootloader, so a reboot brings back the previous generation:
+follow every switch with `nh os boot`. `ping desktop` failing means nothing,
+because its nftables drops ICMP. And `bencher` is disabled in `flake.nix` on
+purpose: its `importCargoLock` fetches a crate from a legacy crates.io URL that
+now 403s, which blocks every desktop rebuild.
