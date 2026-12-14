@@ -1,16 +1,23 @@
-# DNS over TLS for a machine that stays on known networks (desktop): every
-# lookup, its containers' included, goes encrypted to Quad9, so nothing between
-# here and Quad9 can read or forge it. tests/encrypted-dns.nix shows the
-# containers' half.
+# DNS over TLS for a machine that stays on known networks (desktop): the system's
+# lookups, and its containers' unless one names its own DNS server, go encrypted
+# to Quad9, so nothing between here and Quad9 can read or forge them.
+# tests/encrypted-dns.nix shows the containers' half.
 #
 # What it costs: names only the LAN knows (the router's own) don't resolve, and
 # a network that blocks TCP 853 has no DNS; there is no plain fallback. Tailscale's
 # names still resolve: tailscaled gives resolved its own server for them on
 # tailscale0, inside the tunnel, with TLS off on that link.
-{lib, ...}: let
-  # Docker's default bridge address. resolved also listens here, binding before
-  # docker0 exists (IP_FREEBIND), so containers can reach it.
-  containerResolver = "172.17.0.1";
+{
+  lib,
+  pkgs,
+  ...
+}: let
+  # An address of the host's own, on loopback, so it exists whatever Docker or
+  # Podman do: a container reaches it through its bridge's gateway, and a
+  # rootless one through pasta. Outside Docker's (172.17-31, 192.168) and
+  # Podman's (10.88, and 10.89 upward) default pools; on loopback with a /32, it
+  # hides at most that one address of a network that happens to use it.
+  containerResolver = "10.53.0.53";
 in {
   services.resolved.enable = true;
   services.resolved.settings.Resolve = {
@@ -26,6 +33,23 @@ in {
     MulticastDNS = false;
     DNSStubListenerExtra = containerResolver;
   };
+  # Early, like NixOS's firewall: before networking, so the address is there
+  # before any container starts. resolved needs no ordering against it: its
+  # extra listener binds with IP_FREEBIND.
+  systemd.services.container-dns-address = {
+    description = "Loopback address for containers' DNS (${containerResolver})";
+    unitConfig.DefaultDependencies = false;
+    wantedBy = ["sysinit.target"];
+    wants = ["network-pre.target"];
+    before = ["network-pre.target" "shutdown.target"];
+    conflicts = ["shutdown.target"];
+    serviceConfig = {
+      Type = "oneshot";
+      RemainAfterExit = true;
+      ExecStart = "${pkgs.iproute2}/bin/ip address replace ${containerResolver}/32 dev lo";
+      ExecStop = "-${pkgs.iproute2}/bin/ip address del ${containerResolver}/32 dev lo";
+    };
+  };
 
   # NetworkManager would otherwise still hand resolved the router's server and
   # DHCP's search domains, which would route matching lookups to the router.
@@ -36,10 +60,10 @@ in {
 
   # Containers can't reach the host's 127.0.0.53, so Docker and Podman would hand
   # them Quad9's addresses for plain port-53 lookups instead. Point them at
-  # resolved on the bridge: Docker's default bridge and its BuildKit builds
-  # directly, user-defined networks through Docker's embedded resolver, Podman's
-  # containers (rootful and rootless) through the same address, which needs
-  # Docker running.
+  # resolved on the loopback address above: Docker's default bridge and its
+  # BuildKit builds directly, user-defined networks through Docker's embedded
+  # resolver, and Podman's containers, rootful or rootless, named network or not.
+  # A container that sets its own DNS server (Compose `dns:`) still uses that.
   virtualisation.docker.daemon.settings.dns = [containerResolver];
   virtualisation.containers.containersConf.settings.containers.dns_servers = [containerResolver];
   networking.firewall.extraInputRules = ''

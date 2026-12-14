@@ -400,9 +400,9 @@ connections through it. Docker already filtered its containers' traffic, but
 transit between the LAN and the tailnet went unfiltered. Its ESP is owner-only,
 as precision's.
 
-desktop sends every DNS lookup over TLS to Quad9, its containers' included
-(`modules/system/encrypted-dns.nix`; `tests/encrypted-dns.nix` shows the
-containers' path). NetworkManager no longer hands resolved the router's server,
+desktop sends its DNS lookups over TLS to Quad9, and its containers' too unless a
+container names its own DNS server (`modules/system/encrypted-dns.nix`;
+`tests/encrypted-dns.nix` shows the containers' path). NetworkManager no longer hands resolved the router's server,
 and mDNS is off. Names only the LAN knows, like the router's own, don't resolve
 there, and a network that blocks TCP 853 has no DNS at all; Tailscale's names
 still resolve. precision keeps the network's DNS, because hotel and airport
