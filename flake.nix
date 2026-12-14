@@ -144,7 +144,7 @@
       # publishes it permanently.
       #
       # The drivers of `checks.fingerprint-pam`, `checks.printing-on-demand`,
-      # `checks.encrypted-dns`, `checks.fde-restore` and `checks.fde-encrypt`
+      # `checks.encrypted-dns`, `checks.fde-restore`, `checks.fde-encrypt` and `checks.fde-refusals`
       # (disposable test passphrases) are safe to push, but note WHY: safe by
       # VALUE, not by structure — none declares a credential. Add a real one to
       # any and every push of that driver publishes it to a PUBLIC cache,
@@ -161,7 +161,7 @@
     # .github/workflows/ci.yaml and explained next to the devShell's push
     # instructions above.
     checks.${system} = {
-      inherit (import ./tests/fde.nix {inherit pkgs tools;}) fde-restore fde-encrypt fde-interruptions fde-tpm;
+      inherit (import ./tests/fde.nix {inherit pkgs tools;}) fde-restore fde-encrypt fde-interruptions fde-refusals fde-tpm;
       # Takes only `pkgs`: it imports ./modules/services/fingerprint.nix directly
       # and drives libfprint's virtual reader, so it needs no flake input.
       fingerprint-pam = import ./tests/fingerprint-pam.nix {

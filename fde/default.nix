@@ -23,7 +23,7 @@
         flock -n 9 || { echo 'Another FDE command is running.' >&2; exit 1; }
         work=$(mktemp -d /run/fde.XXXXXXXX)
         echo "Private working directory and log: $work"
-        python3 -I -u ${./disk.py} ${action} "$work" "$@" 2>&1 | tee -i "$work/steps.log"
+        exec python3 -I -u ${./disk.py} ${action} "$work" "$@"
       '';
     };
 in {

@@ -13,7 +13,7 @@
     $CC -Wall -Werror -shared -fPIC ${./fde-cut.c} -ldl -o "$out"
   '';
   test = scenario: let
-    efi = scenario != "interruptions";
+    efi = builtins.elem scenario ["encrypt" "restore" "tpm"];
     tpm = scenario == "tpm";
   in
     pkgs.testers.runNixOSTest {
@@ -22,7 +22,7 @@
         virtualisation = {
           memorySize = 3072;
           cores = 2;
-          emptyDiskImages = [816] ++ lib.optional (scenario == "restore") 1024;
+          emptyDiskImages = [816] ++ lib.optional (scenario == "refusals") 32;
           useBootLoader = efi;
           useEFIBoot = efi;
           mountHostNixStore = true;
@@ -67,7 +67,7 @@
         ''
           from datetime import timedelta
 
-          machine.wait_for_unit("multi-user.target")
+          machine.wait_for_unit("multi-user.target", timeout=timedelta(seconds=90))
           disk_id = "9c713449-0dc2-4898-8549-15cbffa822a6"
           esp_id = "66b13af2-7fff-4180-ac02-d0fb5ea33ab0"
           root_id = "${rootId}"
@@ -76,7 +76,8 @@
           flags = (f"--disk /dev/vdb --disk-uuid {disk_id} --disk-bytes {816 << 20} "
                    f"--esp-partuuid {esp_id} --esp-bytes {256 << 20} "
                    f"--root-partuuid {root_id} --root-bytes {512 << 20} --fs-uuid {fs_id} "
-                   f"--swap-partuuid {swap_id} --swap-bytes {32 << 20}")
+                   f"--swap-partuuid {swap_id} --swap-bytes {32 << 20} "
+                   f"--esp-start 2048 --root-start {257 << 11} --swap-start {769 << 11}")
           machine.succeed(f"sgdisk -U {disk_id} -n 1:2048:+256M -t 1:ef00 -u 1:{esp_id} "
                           f"-n 2:0:+512M -t 2:8300 -u 2:{root_id} -n 3:0:+32M -t 3:8200 -u 3:{swap_id} /dev/vdb",
                           "udevadm settle", "mkfs.vfat -F32 /dev/vdb1", "mkdir -p /mnt")
@@ -145,26 +146,51 @@
           machine.succeed("mv /boot/EFI /boot/rescue")
         ''
         + lib.optionalString (scenario == "restore") ''
+          image = machine.state_dir / "external.img"
+          with image.open("wb") as disk:
+              disk.truncate(1024 << 20)
+
+
+          def connect_drive():
+              print(machine.send_monitor_command(f"drive_add 0 id=backup,if=none,file={image},format=raw"))
+              print(machine.send_monitor_command("device_add usb-storage,id=external,drive=backup"))
+              machine.wait_until_succeeds("test -b /dev/sda", timeout=timedelta(seconds=15))
+
+
           with subtest("Back up a bootable system, then close and reopen the backup drive"):
               reinstall("/dev/vdb2")
-              connect = f"{unlock} | cryptsetup open /dev/vdc external"
+              connect_drive()
+              connect = f"{unlock} | cryptsetup open /dev/sda external"
               backup = "${tools.fde-backup}/bin/fde-backup"
               restore = "${tools.fde-restore}/bin/fde-restore"
-              machine.succeed(f"{unlock} | cryptsetup luksFormat -q --iter-time=10 /dev/vdc -", connect,
+              machine.succeed(f"{unlock} | cryptsetup luksFormat -q --iter-time=10 /dev/sda -", connect,
                               "mkfs.ext4 /dev/mapper/external", "mount /dev/mapper/external /mnt",
                               "fallocate -l 512M /mnt/reserved")
               machine.fail(f"{backup} {flags} /mnt")
               machine.succeed("test ! -e /mnt/fde-backup", "rm /mnt/reserved",
-                              f"{backup} {flags} /mnt", "umount /mnt", "cryptsetup close external", connect,
-                              "mount /dev/mapper/external /mnt", f"{backup} {flags} --verify /mnt")
+                              "debugfs -w -R 'set_inode_field /data/message links_count 4' /dev/vdb2",
+                              "tune2fs -l /dev/vdb2 | grep 'Filesystem state: *clean'")
+              source = machine.succeed("sha256sum /dev/vdb2")
+              assert "e2fsck" in machine.fail(f"{backup} {flags} /mnt")
+              assert machine.succeed("sha256sum /dev/vdb2") == source
+              machine.succeed("test ! -e /mnt/fde-backup",
+                              "debugfs -w -R 'set_inode_field /data/message links_count 1' /dev/vdb2",
+                              f"{backup} {flags} /mnt", "umount /mnt", "cryptsetup close external")
+              machine.send_monitor_command("device_del external")
+              machine.wait_until_fails("test -b /dev/sda", timeout=timedelta(seconds=15))
+              connect_drive()
+              machine.succeed(connect, "mount /dev/mapper/external /mnt", f"{backup} {flags} --verify /mnt")
 
           with subtest("Unconfirmed or damaged backups must not change the target"):
               machine.succeed("dd if=/dev/zero of=/dev/vdb1 bs=1M count=256", "wipefs -a /dev/vdb2",
                               f"{unlock} | cryptsetup luksFormat -q --iter-time=10 /dev/vdb2 -")
+              before = machine.succeed("sha256sum /dev/vdb")
               machine.fail(f"{restore} {flags} /mnt")
-              machine.succeed("echo corrupted >> /mnt/fde-backup/esp.img")
-              machine.fail(f"{restore} {flags} --confirm-plaintext /mnt")
-              machine.succeed("cryptsetup isLuks /dev/vdb2", "truncate -s 256M /mnt/fde-backup/esp.img")
+              machine.succeed("dd if=/mnt/fde-backup/esp.img of=/run/first bs=1 count=1",
+                              "printf X | dd of=/mnt/fde-backup/esp.img bs=1 conv=notrunc")
+              assert "manifest mismatch" in machine.fail(f"{restore} {flags} --confirm-plaintext /mnt")
+              assert machine.succeed("sha256sum /dev/vdb") == before
+              machine.succeed("dd if=/run/first of=/mnt/fde-backup/esp.img bs=1 conv=notrunc")
 
           with subtest("Restore to raw ext4 and boot from the restored ESP"):
               machine.succeed(f"{restore} {flags} --confirm-plaintext /mnt", "umount /mnt", "cryptsetup close external")
@@ -227,19 +253,19 @@
         ''
         + lib.optionalString tpm ''
           pin_prompt = "Please enter LUKS2 token PIN"
+          password_prompt = "Please enter passphrase or recovery key for disk root"
 
 
-          def enroll(pcr, replace=False):
+          def enroll(pin, pcr="7", replace=False):
               wipe = "--wipe-slot=tpm2" if replace else ""
-              machine.succeed(f"PASSWORD=testdisk NEWPIN=7272 systemd-cryptenroll {wipe} "
+              machine.succeed(f"PASSWORD=testdisk NEWPIN={pin} systemd-cryptenroll {wipe} "
                               f"--tpm2-device=auto --tpm2-pcrs={pcr} --tpm2-with-pin=yes "
                               "--tpm2-argon2id-memory=64M --tpm2-argon2id-iterations=3 /dev/vdb2")
 
 
           def fallback(pin):
-              # systemd can try the generic LUKS2 token and then the TPM
-              # plugin before asking for the passphrase. Never supply the
-              # latter to a PIN prompt.
+              # systemd can try the generic token and then the TPM plugin.
+              # Never supply the passphrase to either of the PIN prompts.
               for attempt in range(8):
                   machine.wait_for_console_text(f"{pin_prompt}|Please enter TPM2 PIN|{password_prompt}",
                                                 timeout=timedelta(seconds=45))
@@ -252,21 +278,51 @@
 
 
           with subtest("The PIN alone unlocks the disk on the enrolled PCR 7"):
-              enroll("7")
+              recovery = machine.succeed("PASSWORD=testdisk systemd-cryptenroll --recovery-key /dev/vdb2 2>/run/enroll.log").strip()
+              assert recovery and recovery != "testdisk"
+              enroll("7272")
               boot()
               answer(pin_prompt, "7272")
+              installed_root("/dev/mapper/root")
+
+          with subtest("Forgotten PIN: boot rescue media and prove an independent key before wiping only TPM slots"):
+              # Select the installer disk for the next boot, as the firmware
+              # boot menu would. No mounted root or PIN is available there.
+              machine.succeed("mkdir -p /mnt", "mount /dev/disk/by-label/ESP /mnt", "mv /mnt/rescue /mnt/EFI",
+                              "umount /mnt", "mv /boot/EFI /boot/installed")
+              boot()
+              machine.wait_for_unit("multi-user.target")
+              machine.succeed("test ! -e /dev/mapper/root", "test -d /boot/EFI", "mount /dev/vdb1 /mnt",
+                              "mv /mnt/installed /mnt/EFI", "umount /mnt", "mv /boot/EFI /boot/rescue")
+              wipe = ("cryptsetup open --test-passphrase --disable-external-tokens /dev/vdb2 && "
+                      "systemd-cryptenroll /dev/vdb2 --wipe-slot=tpm2")
+              machine.fail(f"printf incorrect | {wipe}")
+              assert "tpm2" in machine.succeed("systemd-cryptenroll /dev/vdb2")
+              machine.succeed(f"{unlock} | {wipe}")
+              assert "tpm2" not in machine.succeed("systemd-cryptenroll /dev/vdb2")
+
+          with subtest("Both the passphrase and the generated recovery key still boot without a PIN"):
+              for key in ("testdisk", recovery):
+                  boot()
+                  answer(password_prompt, key)
+                  installed_root("/dev/mapper/root")
+
+          with subtest("Re-enrol after rescue and boot with the new PIN"):
+              enroll("8383", replace=True)
+              boot()
+              answer(pin_prompt, "8383")
               installed_root("/dev/mapper/root")
 
           with subtest("A deliberately different PCR 7 requires the passphrase"):
-              enroll("7:sha256=" + "ab" * 32, replace=True)
+              enroll("8383", "7:sha256=" + "ab" * 32, replace=True)
               boot()
-              fallback("7272")
+              fallback("8383")
               installed_root("/dev/mapper/root")
 
           with subtest("Replacing only the TPM slot restores PIN boot"):
-              enroll("7", replace=True)
+              enroll("8383", replace=True)
               boot()
-              answer(pin_prompt, "7272")
+              answer(pin_prompt, "8383")
               installed_root("/dev/mapper/root")
 
           # Leave wrong guesses until last: the virtual TPM, like a real
@@ -277,31 +333,114 @@
               fallback("1111")
               installed_root("/dev/mapper/root")
         ''
+        + lib.optionalString (scenario == "refusals") ''
+          def unchanged(command, reason):
+              before = machine.succeed("sha256sum /dev/vdb")
+              out = machine.fail(command)
+              assert reason in out, out
+              assert machine.succeed("sha256sum /dev/vdb") == before
+
+
+          with subtest("An unrelated mapping and foreign swap contents refuse before any disk write"):
+              machine.succeed("cryptsetup open --type plain --key-file /dev/zero /dev/vdc root")
+              unchanged(convert, "already exists")
+              machine.succeed("cryptsetup close root", "mkfs.ext4 -F /dev/vdb3")
+              unchanged(convert, "unexpected signature")
+              machine.succeed("wipefs -a /dev/vdb3", "mkswap /dev/vdb3", "swapon /dev/vdb3")
+              unchanged(convert, "STOP:")
+              machine.succeed("swapoff /dev/vdb3", "wipefs -a /dev/vdb3")
+
+          with subtest("Logging failure, failed fsck and insufficient shrink do not reach encryption"):
+              unchanged("ulimit -f 0; " + convert + " 2>&1", "logging failed")
+              machine.succeed("debugfs -w -R 'set_inode_field /data/message block[0] 0' /dev/vdb2")
+              swap_before = machine.succeed("sha256sum /dev/vdb3")
+              refused = machine.fail(convert)
+              assert "e2fsck exited" in refused and "resize2fs" not in refused, refused
+              assert machine.succeed("sha256sum /dev/vdb3") == swap_before
+              populate()
+              swap_before = machine.succeed("sha256sum /dev/vdb3")
+              refused = machine.fail(f"export LD_PRELOAD=${cut} CUT=short-shrink; {convert}")
+              assert "did not shrink cleanly" in refused and "reencrypt" not in refused, refused
+              machine.succeed("test $(blkid -p -o value -s TYPE /dev/vdb2) = ext4")
+              assert machine.succeed("sha256sum /dev/vdb3") == swap_before
+
+          with subtest("A real wipe write failure is fatal even when cryptsetup returns success"):
+              populate()
+              swap_before = machine.succeed("sha256sum /dev/vdb3")
+              refused = machine.fail(f"export LD_PRELOAD=${cut} CUT=wipe-error; {convert}")
+              assert "Failed to wipe unused data device area." in refused and "failed to wipe the plaintext copy" in refused, refused
+              assert "exit=0" in refused and "cryptsetup open" not in refused, refused
+              assert machine.succeed("sha256sum /dev/vdb3") == swap_before
+              unchanged(convert, "unwiped")
+
+          with subtest("An unexpected cipher refuses without altering the LUKS header"):
+              machine.succeed(f"{unlock} | cryptsetup luksFormat -q --iter-time=10 --type luks2 "
+                              "--uuid c1504f4b-ed19-5276-b995-04e2b4ff7841 --cipher aes-cbc-essiv:sha256 /dev/vdb2 -")
+              unchanged(convert, "expected only aes-xts-plain64")
+
+          with subtest("A stale but valid secondary header is preserved byte for byte before inspection"):
+              machine.succeed("dd if=/dev/vdb2 of=/run/older bs=16K skip=1 count=1",
+                              "cryptsetup config --label changed /dev/vdb2",
+                              "dd if=/run/older of=/dev/vdb2 bs=16K seek=1 conv=notrunc,fsync",
+                              "dd if=/dev/vdb2 of=/run/both bs=1M count=16")
+              before = machine.succeed("sha256sum /dev/vdb")
+              out = machine.fail(convert)
+              assert "expected only aes-xts-plain64" in out, out
+              work = out.splitlines()[0].split()[-1]
+              machine.succeed(f"cmp /run/both {work}/before-inspection.raw")
+              assert machine.succeed("sha256sum /dev/vdb") == before
+
+          with subtest("Even a CRC-valid GPT with all the right GUIDs and sizes cannot overlap swap and root"):
+              machine.succeed("${pkgs.python3}/bin/python3 ${./fde-overlap.py}", "blockdev --rereadpt /dev/vdb", "udevadm settle")
+              unchanged(convert, "overlap")
+        ''
         + lib.optionalString (scenario == "interruptions") ''
+          def freeze(cut_at):
+              # Isolate the foreground group so Ctrl+C reaches the Python
+              # supervisor as well as cryptsetup, but not the test backdoor.
+              group = f"setsid --wait env --default-signal=INT LD_PRELOAD=${cut} CUT={cut_at}"
+              interrupted = convert.replace("| ", f"| {group} ", 1)
+              machine.succeed("rm -f /run/cut /run/status",
+                              f"(set +e; {interrupted}; echo $? > /run/status) > /run/convert.log 2>&1 < /dev/null &")
+              machine.wait_until_succeeds("test -s /run/cut || test -s /run/status", timeout=timedelta(seconds=90))
+              first_run = machine.succeed("cat /run/convert.log")
+              print(first_run)
+              pid, position = machine.succeed("cat /run/cut").split()
+              tool = "resize2fs" if cut_at == 0 else "cryptsetup"
+              machine.succeed(f"grep -x {tool} /proc/{pid}/comm")
+              if cut_at != 0:
+                  wanted = 496 if cut_at == "wipe-cut" else cut_at
+                  assert int(position) == wanted << 20
+              return pid, first_run
+
+
+          with subtest("A second crash during the last repair's random wipe must never replay the damaged source"):
+              freeze(16)
+              machine.crash()
+              machine.wait_for_unit("multi-user.target")
+              _, repairing = freeze("wipe-cut")
+              assert "cryptsetup repair" in repairing
+              machine.crash()
+              machine.wait_for_unit("multi-user.target")
+              before = machine.succeed("sha256sum /dev/vdb")
+              refused = machine.fail(convert)
+              assert "fingerprint mismatch" in refused and "cryptsetup repair" not in refused, refused
+              assert machine.succeed("sha256sum /dev/vdb") == before
+
           for event, offset in [("grow", 0), ("SIGINT", 256), ("power cut", 256), ("last chunk", 16)]:
               with subtest(event):
-                  if event != "grow":
-                      expected = populate()
+                  expected = populate()
                   if event == "SIGINT":
                       # An earlier run could have stopped after shrinking.
                       machine.succeed("e2fsck -fp /dev/vdb2", "resize2fs /dev/vdb2 458752K")
-                  machine.succeed("rm -f /run/cut /run/status",
-                                  f"(set +e; export LD_PRELOAD=${cut} CUT={offset}; {convert}; echo $? > /run/status) "
-                                  "> /run/convert.log 2>&1 < /dev/null &")
-                  machine.wait_until_succeeds("test -s /run/cut || test -s /run/status", timeout=timedelta(seconds=90))
-                  first_run = machine.succeed("cat /run/convert.log")
-                  print(first_run)
+                  pid, first_run = freeze(offset)
                   if event == "SIGINT":
                       assert "resize2fs /dev/vdb2" not in first_run
-                  pid, position = machine.succeed("cat /run/cut").split()
-                  tool = "resize2fs" if event == "grow" else "cryptsetup"
-                  machine.succeed(f"grep -x {tool} /proc/{pid}/comm")
-                  if event != "grow":
-                      assert int(position) == offset << 20
-                  if event == "SIGINT":
-                      machine.succeed(f"kill -INT {pid}", f"kill -CONT {pid}")
+                      group = machine.succeed(f"ps -o pgid= -p {pid}").strip()
+                      machine.succeed(f"kill -INT -- -{group}", f"kill -CONT {pid}")
                       machine.wait_until_succeeds("test -s /run/status", timeout=timedelta(seconds=30))
                       machine.succeed("test $(cat /run/status) != 0")
+                      machine.succeed("grep -q 'cryptsetup has exited' /run/convert.log", f"test ! -d /proc/{pid}")
                   else:
                       machine.crash()
                       machine.wait_for_unit("multi-user.target")
@@ -314,7 +453,7 @@
                   if event == "SIGINT":
                       assert "--resume-only" in resumed and "cryptsetup repair" not in resumed
                   if event == "grow":
-                      assert "resize2fs /dev/mapper/root" in resumed
+                      assert "grow.conf" in resumed and "resize2fs /dev/mapper/root" in resumed, resumed
                   check_encrypted()
         '';
     };
@@ -322,5 +461,6 @@ in {
   fde-restore = test "restore";
   fde-encrypt = test "encrypt";
   fde-interruptions = test "interruptions";
+  fde-refusals = test "refusals";
   fde-tpm = test "tpm";
 }

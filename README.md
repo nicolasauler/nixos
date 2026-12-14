@@ -615,7 +615,7 @@ Two jobs, and only one of them gates a merge.
 | job | required | needs KVM | what it does |
 |---|---|---|---|
 | `Host evaluation` | **yes** | no | evaluates `notebook`, `precision` and `precision-printing` toplevels |
-| `NixOS VM checks` | no | yes | boots `fingerprint-pam`, `printing-on-demand`, `encrypted-dns`, `fde-restore` and `fde-encrypt` |
+| `NixOS VM checks` | no | yes | boots `fingerprint-pam`, `printing-on-demand`, `encrypted-dns`, `fde-restore`, `fde-encrypt` and `fde-refusals` |
 
 `desktop` is absent from `Host evaluation` because it imports a private
 `certus-infra` module, so a public runner cannot evaluate it. That is tracked as
@@ -653,18 +653,52 @@ disk idle. Don't run other disk tools alongside them.
 - `fde-encrypt` shrinks ext4, encrypts in place, checks the temporary copy was
   wiped, grows and checks ext4, and zeroes old swap. Only run it with a verified
   backup and a boot entry prepared for `/dev/mapper/root`. After interruption
-  boot the installer and rerun the same command. Logs and pre-repair headers
-  in `/run` are private and disappear at reboot.
+  boot the installer and rerun the same command. If the temporary copy no
+  longer matches its fingerprint, **do not repair**: restore the verified
+  backup. Logs and pre-repair headers in `/run` are private and disappear at
+  reboot. Treat these files like the backup.
 - `fde-restore --confirm-plaintext /mnt` overwrites the original disk and
   **returns root to plaintext**, losing changes since backup. It requires the
   original disk and partition layout to remain identifiable.
 
 `nix build -L .#checks.x86_64-linux.fde-restore` boots a restored raw partition;
 `fde-encrypt` checks encryption, bootloader rescue with `nixos-enter`, and
-passphrase boot. Two longer checks run locally: `fde-interruptions` cuts power
-during encryption, its last chunk and filesystem growth, and tests SIGINT;
-`fde-tpm` tests PCR 7 with a PIN, passphrase fallback and re-enrolment. Only
+passphrase boot. `fde-refusals` checks that unsafe layouts, filesystem
+errors and failed wipes stop the operation. Two longer checks run locally:
+`fde-interruptions` tests Ctrl+C and cuts power during encryption, its last
+chunk, repair and filesystem growth; `fde-tpm` tests PCR 7, forgotten-PIN
+rescue, recovery key and passphrase fallback, and re-enrolment. Only
 disposable test inputs go into these VMs. None changes a host configuration.
+
+**After TPM enrolment:** a wrong PIN prompts again. Repeated guesses can lock
+the TPM temporarily; the passphrase still works. Don't guess until lockout.
+A firmware or dbx update that changes PCR 7 can cause two PIN prompts before
+the passphrase or recovery-key prompt. After a known change, boot with either
+independent key, check Secure Boot is still enabled (`bootctl status`), then
+re-enrol. Don't re-enrol after an unexplained mismatch.
+
+**Forgotten PIN:** the rescue USB is unsigned. If Secure Boot is on, use the
+BIOS password to turn it off temporarily. Boot the USB, become root, check
+the partition in `lsblk -o NAME,PARTUUID` and leave it unmounted. Verify the
+passphrase or recovery key *before* removing only the TPM slots: the wipe
+command alone doesn't check that you know another key.
+
+```sh
+dev=/dev/disk/by-partuuid/28407dda-619e-4aa0-9a0b-388725f551b8
+cryptsetup open --test-passphrase --disable-external-tokens "$dev" &&
+  systemd-cryptenroll "$dev" --wipe-slot=tpm2
+```
+
+Remove the USB, restore Secure Boot in the BIOS **before** booting the installed
+system, then unlock with the passphrase or recovery key. To re-enrol with a new
+PIN after rescue, or replace an outdated PCR policy after a known update:
+
+```sh
+sudo systemd-cryptenroll /dev/disk/by-partuuid/28407dda-619e-4aa0-9a0b-388725f551b8 \
+  --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=7 --tpm2-with-pin=yes
+```
+
+Test the new PIN on reboot and refresh the encrypted off-disk header backup.
 
 ### Checks
 

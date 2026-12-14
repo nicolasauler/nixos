@@ -18,7 +18,8 @@
        by PARTUUID and mounts /dev/mapper/root. Boot this USB again.
     3. Run fde-encrypt. Enter the saved disk passphrase when prompted.
        On interruption boot this USB and run the same command again.
-       Don't boot the installed system until it reports success. The log
+       On a data-shift fingerprint mismatch, DO NOT REPAIR. Restore the
+       verified backup. Don't boot the installed system until success. The log
        and any pre-repair header are private and volatile under /run;
        save them on encrypted storage before rebooting if needed.
     4. Boot repair: cryptsetup open /dev/nvme0n1p2 root
@@ -28,6 +29,24 @@
     5. Last resort, with the backup drive mounted as in step 1 and the
        original GPT still identifiable: fde-restore --confirm-plaintext /mnt
        This overwrites the disk, loses later changes and restores PLAINTEXT.
+
+    PIN recovery (not a disk restore)
+    A mistyped PIN prompts again. Many guesses can lock the TPM temporarily;
+    the passphrase still works. Don't keep guessing. A known firmware/dbx
+    change may cause two PIN prompts and then passphrase fallback.
+
+    Forgotten PIN: this USB is unsigned. Use the BIOS password to disable
+    Secure Boot temporarily if needed. From this USB, check lsblk as above.
+    Prove the passphrase or recovery key BEFORE wiping only the TPM slots;
+    the wipe command alone will not ask for it. Run together:
+      dev=/dev/disk/by-partuuid/28407dda-619e-4aa0-9a0b-388725f551b8
+      cryptsetup open --test-passphrase --disable-external-tokens "$dev" &&
+        systemd-cryptenroll "$dev" --wipe-slot=tpm2
+    Remove USB. Restore Secure Boot in BIOS first. Boot using the passphrase
+    or recovery key. After rescue or a known PCR change, verify bootctl status
+    and re-enrol on the installed system (never after an unexplained change):
+      sudo systemd-cryptenroll /dev/nvme0n1p2 --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=7 --tpm2-with-pin=yes
+    Test the new PIN and refresh the encrypted off-disk header backup.
   '';
 in
   (nixpkgs.lib.nixosSystem {
