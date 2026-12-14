@@ -129,10 +129,11 @@
   virtualisation.podman.enable = true;
 
   # Docker turns IPv4 forwarding on, and the firewall's forward chain filters
-  # nothing by default, so this host routed between the LAN, the tailnet and the
-  # container bridges unfiltered. Filter it, and let new connections in only
-  # from the containers' own bridges; replies and published ports come through
-  # the chain's established and DNAT accepts.
+  # nothing by default: Docker restricts traffic to and from its containers,
+  # but transit between the other interfaces (the LAN and the tailnet) was not
+  # filtered at all. Filter it, and let new connections through only from the
+  # containers' own bridges; replies and published ports come through the
+  # chain's established and DNAT accepts, and Docker's own rules still apply.
   networking.firewall.filterForward = true;
   networking.firewall.extraForwardRules = ''
     iifname "docker0" accept comment "Docker's default bridge"

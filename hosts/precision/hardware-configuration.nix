@@ -24,10 +24,12 @@
       options = [ "fmask=0077" "dmask=0077" ];
     };
 
-  # Encrypted with a key made at each boot, so nothing swapped out (ssh-agent,
-  # password managers) outlives a power-off. Named by PARTUUID because the
-  # encryption rewrites the swap signature, and so its UUID, at every boot.
-  # Nothing here hibernates, which this rules out.
+  # Encrypted with a key made at each boot, so whatever is swapped out from then
+  # on (ssh-agent, password managers) is unreadable after a power-off. Named by
+  # PARTUUID because the encryption rewrites the swap signature, and so its UUID,
+  # at every boot. Nothing here hibernates, which this rules out. What the old
+  # plaintext swap held stays on the partition until overwritten: README,
+  # "Security baseline", has the one-time wipe.
   swapDevices =
     [ { device = "/dev/disk/by-partuuid/528e1e72-aae8-4bc5-abea-199bf58318f5";
         randomEncryption.enable = true;

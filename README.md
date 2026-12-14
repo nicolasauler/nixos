@@ -365,7 +365,9 @@ the last stage anywhere in the file. `]c` and `[c` still move between hunks.
 ## Security baseline
 
 On both machines, code running as nic is not root without sudo's password, and
-sudo is sudo-rs, which only wheel may execute (`modules/system/baseline.nix`):
+sudo is sudo-rs, which only wheel may execute (`modules/system/baseline.nix`). It
+keeps sudo's 5-minute password cache; its prompt shows asterisks, and `su` is
+sudo-rs's `su` too.
 
 - nic is not a Nix trusted user. The repo's cache (`nicnixos`) is a trusted
   substituter instead, so the devShell's cache keeps working. Copying unsigned,
@@ -385,17 +387,26 @@ TCP; the fingerprint reader is off (`local.fingerprint.enable`); and printer
 discovery is off, see below.
 
 `modules/system/baseline.nix` adds, on both: no kernel-command-line editor at the
-boot menu; time from chrony over NTS (authenticated NTP); fwupd for firmware
-updates, which apply only with `fwupdmgr update`; KSPP sysctls NixOS doesn't set
-(no ICMP redirects, no unprivileged line-discipline autoloading, stricter FIFO and
+boot menu, and boot counting (a new generation that fails to boot three times is
+skipped for the previous one); time from chrony over NTS (authenticated NTP);
+fwupd, which installs nothing by itself (`fwupdmgr update` asks for an update,
+`fwupdmgr security` reports); KSPP sysctls NixOS doesn't set (no ICMP redirects
+on any interface, no unprivileged line-discipline autoloading, stricter FIFO and
 file protections in sticky directories); and no kexec or hibernation. desktop's
 firewall also filters forwarded traffic: only its container bridges may open new
-connections through it, where Docker's forwarding used to route between the LAN,
-the tailnet and the bridges unfiltered. Its ESP is owner-only, as precision's.
+connections through it. Docker already filtered its containers' traffic, but
+transit between the LAN and the tailnet went unfiltered. Its ESP is owner-only,
+as precision's.
 
 Neither root filesystem is encrypted yet. precision's swap is, with a new key at
-each boot; the first switch to it is gentlest as `nh os boot` and a reboot, since
-a live switch has to swap the old partition off first.
+each boot. Switch to it with `nh os boot` and a reboot, not `nh os switch`: a
+live switch has to turn the old swap off first, and carries on if that fails.
+What the old plaintext swap held stays on the partition until it is
+overwritten. To overwrite it once, after that reboot: `swapon --show` names the
+`/dev/mapper/…` device; `sudo swapoff -a`, then
+`sudo dd if=/dev/zero of=/dev/mapper/<that name> bs=16M status=progress` (it
+writes ciphertext over the whole 68 GiB and ends with "No space left on
+device"), then reboot.
 
 ## Printing on precision
 
