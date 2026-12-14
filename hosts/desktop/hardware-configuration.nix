@@ -30,8 +30,17 @@
     options = ["fmask=0077" "dmask=0077"];
   };
 
+  # Encrypted with a key made at each boot, as on precision, so whatever is
+  # swapped out from then on is unreadable after a power-off. Named by PARTUUID
+  # because the encryption rewrites the swap signature, and so its UUID, at every
+  # boot. Nothing here hibernates, which this rules out. What the old plaintext
+  # swap held stays on the partition until encrypted swap overwrites it (README,
+  # "Security baseline").
   swapDevices = [
-    {device = "/dev/disk/by-uuid/c0dd7b53-26b2-4138-a157-43d4f6f8d42e";}
+    {
+      device = "/dev/disk/by-partuuid/ebb428b9-27c0-4eae-9067-9497bf42f778";
+      randomEncryption.enable = true;
+    }
   ];
 
   # Enables DHCP on each ethernet and wireless interface. In case of scripted networking

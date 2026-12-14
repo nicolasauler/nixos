@@ -340,9 +340,9 @@ keeps the device nodes udev created under the old ZSA rule until they are
 re-enumerated, and leaves open file descriptors open; a reboot clears all three.
 
 Both keys are in the host configs here. The tailnet addresses, the tailnet names
-and both host-key pins are in `nixos-private`: desktop pins precision's ed25519 key
-and its post-quantum ML-DSA-44+Ed25519 key (OpenSSH 10.6 offers it by default),
-and precision pins desktop's ed25519 key. If a machine gets a new key, update the
+and the host-key pins are in `nixos-private`: each machine pins the other's
+ed25519 host key and its post-quantum ML-DSA-44+Ed25519 key (OpenSSH 10.6 offers
+it by default). If a machine gets a new key, update the
 authorized key in the other one's config and its entry in
 `modules/programs/git/git.nix` for signature verification. If either machine re-registers with
 Tailscale and gets new addresses (`tailscale status`), or the tailnet is renamed,
@@ -400,8 +400,8 @@ connections through it. Docker already filtered its containers' traffic, but
 transit between the LAN and the tailnet went unfiltered. Its ESP is owner-only,
 as precision's.
 
-Neither root filesystem is encrypted yet. precision's swap is, with a new key at
-each boot. Switch to it with `nh os boot` and a reboot, not `nh os switch`: a
+Neither root filesystem is encrypted yet. Both machines' swap is, with a new key
+at each boot. Switch to it with `nh os boot` and a reboot, not `nh os switch`: a
 live switch has to turn the old swap off first, and carries on if that fails.
 What the old plaintext swap held stays on the partition until encrypted swap
 overwrites it; protecting data at rest is the disk-encryption project's job.

@@ -3,6 +3,7 @@
 # and in the NixOS manual (accessible by running ‘nixos-help’).
 {
   config,
+  lib,
   pkgs,
   inputs,
   ...
@@ -44,13 +45,31 @@
   # Enable networking
   networking.networkmanager.enable = true;
   # systemd-resolved gives Tailscale per-link split DNS: only *.ts.net goes to
-  # MagicDNS (100.100.100.100); everything else uses the DHCP resolver directly.
-  # Without it tailscaled becomes the sole resolver in resolv.conf and all DNS
-  # dies whenever it loses its upstream (link flap, resume, tailnet hiccup).
+  # MagicDNS (100.100.100.100). Without it tailscaled becomes the sole resolver
+  # in resolv.conf and all DNS dies whenever it loses its upstream (link flap,
+  # resume, tailnet hiccup).
   services.resolved.enable = true;
-  # LLMNR answers name queries from anyone on the LAN; nothing here uses it.
-  services.resolved.settings.Resolve.LLMNR = false;
-  networking.networkmanager.dns = "systemd-resolved";
+  # Everything else goes over DNS-over-TLS to Quad9, so nothing between here and
+  # Quad9 can read or forge a lookup. NetworkManager no longer hands resolved the
+  # router's DNS server, which would otherwise be asked the same questions in
+  # plain text. The cost: names only the LAN knows (the router's own name) don't
+  # resolve. tailscale0 keeps its own unencrypted server inside the tunnel, set
+  # by tailscaled per link. desktop only: precision meets hotel and airport
+  # logins, which need the network's own DNS.
+  # mkForce: NixOS's resolved module sets "systemd-resolved" here itself.
+  networking.networkmanager.dns = lib.mkForce "none";
+  services.resolved.settings.Resolve = {
+    # LLMNR answers name queries from anyone on the LAN; nothing here uses it.
+    LLMNR = false;
+    DNS = [
+      "9.9.9.9#dns.quad9.net"
+      "149.112.112.112#dns.quad9.net"
+      "2620:fe::fe#dns.quad9.net"
+      "2620:fe::9#dns.quad9.net"
+    ];
+    DNSOverTLS = true;
+    Domains = ["~."];
+  };
 
   # Set your time zone.
   time.timeZone = "America/Sao_Paulo";
