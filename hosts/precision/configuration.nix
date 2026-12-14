@@ -404,22 +404,19 @@
   # `peer` on its socket, passwords over TCP.
   local.postgresql.enable = true;
 
+  # The Nerd Fonts are named directly by the terminal (alacritty, so Neovim and
+  # zellij in it too) and by Waybar's stylesheet. Everything else (Firefox, GTK
+  # apps, rofi, mako) uses fontconfig's generic families, left at NixOS's
+  # defaults: DejaVu Sans, DejaVu Serif and DejaVu Sans Mono, with Noto Color
+  # Emoji for emoji. That is the owner's choice, and what these machines always
+  # showed: an older setting here meant to make InconsolataGo the default
+  # everywhere, but misspelled its name, so it never applied.
   fonts = {
     packages = with pkgs; [
       nerd-fonts.inconsolata
       nerd-fonts.inconsolata-go
       nerd-fonts.fira-code
-      noto-fonts-color-emoji
     ];
-
-    fontconfig = {
-      defaultFonts = {
-        serif = ["InconsolataGo Nerd Font"];
-        sansSerif = ["InconsolataGo Nerd Font"];
-        monospace = ["InconsolataGo Nerd Font Mono"];
-        emoji = ["Noto Color Emoji"];
-      };
-    };
 
     fontDir.enable = true;
   };
