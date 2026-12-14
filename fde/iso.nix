@@ -11,7 +11,10 @@
     Don't run other disk tools at the same time. The keyboard is br-abnt2.
 
     1. Unlock your external LUKS drive (one full-length aes-xts-plain64
-       target, no pending reencryption or key rotation). Mount it at /mnt.
+       target, no pending reencryption or key rotation). Mount its ext4
+       filesystem at /mnt. It must have an internal journal; an external
+       journal can expose file data. Keep all images and manifest.json on
+       this filesystem, without symlinks or mounts from other drives.
        Run fde-backup /mnt. Unmount, close, unplug, reconnect, unlock and
        mount it again. Run fde-backup --verify /mnt. Only after
        success, unmount, close and disconnect the backup drive.

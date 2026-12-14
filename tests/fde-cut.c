@@ -40,6 +40,9 @@ __attribute__((constructor)) static void fault(int argc, char **argv) {
     if (strcmp(argv[1], "close") == 0) {
         dprintf(STDERR_FILENO, "interrupting supervisor during close\n");
         kill(getppid(), SIGINT);
+        // Outlast subprocess's 250 ms grace after KeyboardInterrupt. Without
+        // the supervisor's signal mask it would kill us before the real close.
+        sleep(1);
     }
 }
 

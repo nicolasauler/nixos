@@ -648,8 +648,12 @@ overrides). Run them as root from rescue media, with the entire internal
 disk idle. Don't run other disk tools alongside them.
 
 - `fde-backup /mnt` saves the GPT, ESP and allocated ext4 blocks on a mounted,
-  unlocked LUKS drive (one full-length `aes-xts-plain64` target, no pending
-  reencryption or key rotation), then checks the image, sizes and SHA-256 manifest.
+  unlocked LUKS drive, then checks the image, sizes and SHA-256 manifest.
+  Use **ext4 with an internal journal** on a single full-length
+  `aes-xts-plain64` mapping, with no pending reencryption or key rotation.
+  An external journal can expose file data outside encryption. Keep all three
+  images and `manifest.json` directly on this filesystem, not behind links or
+  mounts from another drive.
   Reconnect, unlock and mount the drive again; run `fde-backup --verify /mnt`.
 - `fde-encrypt` shrinks ext4, encrypts in place, checks the temporary copy was
   wiped, grows and checks ext4, and zeroes old swap. Only run it with a verified

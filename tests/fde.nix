@@ -22,7 +22,7 @@
         virtualisation = {
           memorySize = 3072;
           cores = 2;
-          emptyDiskImages = [816] ++ lib.optional (scenario == "refusals") 32;
+          emptyDiskImages = [816] ++ lib.optional (builtins.elem scenario ["refusals" "restore"]) 32;
           useBootLoader = efi;
           useEFIBoot = efi;
           mountHostNixStore = true;
@@ -210,9 +210,36 @@
               assert "matching LUKS backup metadata" in machine.fail(f"{backup} {flags} /mnt")
               machine.succeed("test ! -e /mnt/fde-backup", "umount /mnt", "cryptsetup close external")
 
+          with subtest("A backup filesystem must be ext4"):
+              machine.succeed(format_drive, connect, "mkfs.vfat -I /dev/mapper/external",
+                              "mount -t vfat /dev/mapper/external /mnt")
+              assert "backup requires ext4" in machine.fail(f"{backup} {flags} /mnt")
+              machine.succeed("test ! -e /mnt/fde-backup", "umount /mnt", "wipefs -a /dev/mapper/external")
+
+          with subtest("An external plaintext journal must not receive any backup data"):
+              machine.succeed("mke2fs -F -b 4096 -O journal_dev /dev/vdc",
+                              "mkfs.ext4 -F -b 4096 -J device=/dev/vdc /dev/mapper/external",
+                              "mount -t ext4 -o data=journal /dev/mapper/external /mnt",
+                              "findmnt -nro OPTIONS /mnt | grep -w data=journal",
+                              "dumpe2fs -h /dev/mapper/external | grep 'Journal device:'")
+              assert "internal ext4 journal" in machine.fail(f"{backup} {flags} /mnt")
+              machine.succeed("test ! -e /mnt/fde-backup", "umount /mnt")
+
+          with subtest("Unknown mandatory requirements on an active LUKS2 drive must stop backup"):
+              machine.succeed("mkfs.ext4 -F /dev/mapper/external", "mount -t ext4 /dev/mapper/external /mnt",
+                              "cryptsetup luksHeaderBackup /dev/sda --header-backup-file /run/original",
+                              "cp /run/original /run/unsupported",
+                              "${pkgs.python3}/bin/python3 ${./fde-requirement.py}",
+                              "dd if=/run/unsupported of=/dev/sda bs=1M conv=fsync,notrunc",
+                              "cryptsetup luksDump --dump-json-metadata /dev/sda | grep unknown-requirement",
+                              "cryptsetup status external | grep 'type: *LUKS2'")
+              machine.fail("cryptsetup status external | grep reencryption:")
+              assert "mandatory LUKS2 requirements" in machine.fail(f"{backup} {flags} /mnt")
+              machine.succeed("test ! -e /mnt/fde-backup",
+                              "dd if=/run/original of=/dev/sda bs=1M conv=fsync,notrunc")
+
           with subtest("Back up a bootable system, then close and reopen the backup drive"):
-              machine.succeed(format_drive, connect, "mkfs.ext4 /dev/mapper/external",
-                              "mount /dev/mapper/external /mnt", "fallocate -l 512M /mnt/reserved")
+              machine.succeed("fallocate -l 512M /mnt/reserved")
               machine.fail(f"{backup} {flags} /mnt")
               machine.succeed("test ! -e /mnt/fde-backup", "rm /mnt/reserved",
                               "debugfs -w -R 'set_inode_field /data/message links_count 4' /dev/vdb2",
@@ -228,13 +255,31 @@
               connect_drive()
               machine.succeed(connect, "mount /dev/mapper/external /mnt", f"{backup} {flags} --verify /mnt")
 
-          with subtest("Verification and restore refuse a backup directory on a different filesystem"):
-              machine.succeed("mount -t tmpfs tmpfs /mnt/fde-backup")
+          def refuse_backup(reason):
               before = machine.succeed("sha256sum /dev/vdb")
               for command in [f"{backup} {flags} --verify", f"{restore} {flags} --confirm-plaintext"]:
-                  assert "mount identity" in machine.fail(f"{command} /mnt")
+                  refused = machine.fail(f"{command} /mnt")
+                  assert reason in refused and "Restoring the original disk" not in refused, refused
               assert machine.succeed("sha256sum /dev/vdb") == before
+
+
+          with subtest("Verification and restore refuse a backup directory on a different filesystem"):
+              machine.succeed("mount -t tmpfs tmpfs /mnt/fde-backup")
+              refuse_backup("mount identity")
               machine.succeed("umount /mnt/fde-backup")
+
+          with subtest("A bind-mounted image cannot hide a damaged copy during verification or restore"):
+              machine.succeed("cp /mnt/fde-backup/gpt.bin /run/gpt.bin", "truncate -s 0 /mnt/fde-backup/gpt.bin",
+                              "mount --bind /run/gpt.bin /mnt/fde-backup/gpt.bin")
+              refuse_backup("regular file on the backup filesystem: gpt.bin")
+              machine.succeed("umount /mnt/fde-backup/gpt.bin", "cp /run/gpt.bin /mnt/fde-backup/gpt.bin")
+
+          with subtest("Verification and restore must not follow a manifest symlink"):
+              # Same filesystem: st_dev alone cannot catch this.
+              machine.succeed("mv /mnt/fde-backup/manifest.json /mnt/manifest.json",
+                              "ln -s ../manifest.json /mnt/fde-backup/manifest.json")
+              refuse_backup("Too many levels of symbolic links: 'manifest.json'")
+              machine.succeed("unlink /mnt/fde-backup/manifest.json", "mv /mnt/manifest.json /mnt/fde-backup/")
 
           with subtest("Unconfirmed or damaged backups must not change the target"):
               machine.succeed("dd if=/dev/zero of=/dev/vdb1 bs=1M count=256", "wipefs -a /dev/vdb2",

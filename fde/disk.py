@@ -2,12 +2,14 @@
 
 import argparse
 import base64
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -171,16 +173,27 @@ def filesystem(device, args):
     return size, used, clean
 
 
+@contextmanager
+def backup_file(name):
+    # A bind mount can hide a missing or damaged copy until the next boot.
+    # Check the descriptor we read, without following links or waiting on FIFOs.
+    fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(fd)
+        require(stat.S_ISREG(info.st_mode) and info.st_dev == os.stat('.').st_dev,
+                f'expected a regular file on the backup filesystem: {name}')
+        yield stream, info.st_size
+
+
 def manifest(args, gpt):
     result = {'disk_bytes': args.disk_bytes, 'gpt': gpt, 'fs_uuid': args.fs_uuid, 'images': {}}
     for image in IMAGES:
         step(f'Checking {image}')
-        path = Path(image)
-        require(path.is_file() and not path.is_symlink(), f'expected a regular file: {image}')
-        with path.open('rb') as stream:
+        with backup_file(image) as (stream, size):
+            if image == 'esp.img':
+                require(size == args.esp_bytes, 'wrong ESP image size')
             digest = hashlib.file_digest(stream, 'sha256').hexdigest()
-        result['images'][image] = {'bytes': path.stat().st_size, 'sha256': digest}
-    require(Path('esp.img').stat().st_size == args.esp_bytes, 'wrong ESP image size')
+        result['images'][image] = {'bytes': size, 'sha256': digest}
     return result
 
 
@@ -190,17 +203,16 @@ def check_directory(number):
             f'backup mount identity mismatch: expected {number}, got {os.major(actual)}:{os.minor(actual)}')
 
 
-def images(action, args, gpt, devices, work):
-    esp, root, _ = devices
+def backup_mount(mount):
     # A mount can still be listed after its parent was overmounted. Pin
     # the actual directory and use relative paths from here on.
-    mount = args.mount.absolute()
     os.chdir(mount)
-    number = output('findmnt', '-nro', 'MAJ:MIN', '--mountpoint', mount)
+    number, filesystem_type = output('findmnt', '-nro', 'MAJ:MIN,FSTYPE', '--mountpoint', mount).split()
     check_directory(number)
+    require(filesystem_type == 'ext4', f'backup requires ext4, found {filesystem_type}')
     device = (Path('/sys/dev/block') / number).resolve(strict=True)
-    require((device / 'dm/uuid').read_text().startswith('CRYPT-LUKS'),
-            'mount the unlocked LUKS backup filesystem here first')
+    mapping_uuid = (device / 'dm/uuid').read_text().strip()
+    require(mapping_uuid.startswith('CRYPT-LUKS'), 'mount the unlocked LUKS backup filesystem here first')
     # An unfinished LUKS conversion can expose plaintext through linear
     # targets. Check the live table, not just the UUID. Never use --showkeys.
     targets = output('dmsetup', 'table', f'/dev/{device.name}').splitlines()
@@ -209,13 +221,39 @@ def images(action, args, gpt, devices, work):
             f'backup needs one full-length {CIPHER} target; do not use an unfinished conversion')
     # A pending key rotation can have exactly that table. cryptsetup status
     # checks the backing header against the live UUID; unidentified is n/a.
-    status = output('cryptsetup', 'status', (device / 'dm/name').read_text().strip())
+    name = (device / 'dm/name').read_text().strip()
+    status = output('cryptsetup', 'status', name)
     fields = {key.strip(): value.strip() for key, _, value in
               (line.partition(':') for line in status.splitlines()[1:])}
     require(fields.get('type') in ('LUKS1', 'LUKS2') and fields.get('cipher') == CIPHER and fields.get('device'),
             'cannot identify matching LUKS backup metadata')
     require('reencryption' not in fields, 'backup drive has unfinished reencryption')
+    backing = fields['device']
+    header_uuid = uuid.UUID(output('cryptsetup', 'luksUUID', backing))
+    require(mapping_uuid == f"CRYPT-{fields['type']}-{header_uuid.hex}-{name}", 'backup LUKS UUID mismatch')
+    if fields['type'] == 'LUKS2':
+        # status also omits reencryption for INVALID (e.g. unknown requirements).
+        dump = json.loads(output('cryptsetup', 'luksDump', '--dump-json-metadata', backing))
+        mandatory = dump['config'].get('requirements', {}).get('mandatory', [])
+        require(mandatory == [], f'backup drive has mandatory LUKS2 requirements: {mandatory}')
+        require(all(slot['type'] != 'reencrypt' for slot in dump['keyslots'].values()),
+                'backup drive has a reencryption keyslot')
+        segments = list(dump['segments'].values())
+        require(len(segments) == 1 and segments[0]['type'] == 'crypt' and segments[0]['encryption'] == CIPHER,
+                f'backup needs a single {CIPHER} LUKS2 segment')
 
+    # Even ext4 can send file data outside dm-crypt via an external journal.
+    header = output('dumpe2fs', '-h', f'/dev/{device.name}')
+    journal = {key: value.strip() for key, _, value in (line.partition(':') for line in header.splitlines())}
+    require('has_journal' in journal['Filesystem features'].split() and int(journal.get('Journal inode', '0')) > 0
+            and 'Journal device' not in journal and 'Journal UUID' not in journal,
+            'backup requires an internal ext4 journal on the encrypted mapping')
+    return number
+
+
+def images(action, args, gpt, devices, work):
+    esp, root, _ = devices
+    number = backup_mount(args.mount.absolute())
     directory = Path('fde-backup')
     create = action == 'backup' and not args.verify
     if create:
@@ -245,7 +283,7 @@ def images(action, args, gpt, devices, work):
             json.dump(manifest(args, gpt), stream, indent=2)
         run('sync', '-f', '.')
 
-    with open('manifest.json') as stream:
+    with backup_file('manifest.json') as (stream, _):
         require(json.load(stream) == manifest(args, gpt), 'backup manifest mismatch')
     run('partclone.chkimg', '-s', 'root.partclone', '-L', work / 'check.log')
     # Prove what sgdisk will write before it gets anywhere near the disk.
