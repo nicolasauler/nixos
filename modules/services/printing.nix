@@ -33,8 +33,14 @@
 # "Detected another IPv4 mDNS stack running on this host. This makes mDNS
 # unreliable": a unicast reply reaches only one of them. CUPS browses through
 # libavahi-client, so resolved's mDNS goes off, and Avahi publishes this host's
-# address so its .local name keeps answering. Avahi runs from boot; it is the one
-# always-on piece.
+# address so its .local name keeps answering.
+#
+# Discovery is off unless `local.printing.discovery.enable`. Avahi is then the one
+# always-on piece, answering and listening on UDP 5353 on whatever LAN the laptop
+# is on, so a network that is not yours can announce a printer of its own. Without
+# it, nothing here speaks mDNS (resolved's stays off too) and CUPS still prints to
+# a queue made with an explicit URI. flake.nix's `<host>-printing` outputs turn it
+# on for one session: `nh os test -H precision-printing`.
 #
 # tests/printing-on-demand.nix proves all of this in a VM, with the three
 # on-demand settings back at their defaults as the control.
@@ -43,25 +49,34 @@
 # `lpadmin -p NAME -E -v URI -m everywhere` makes a permanent queue. A USB-only
 # printer may need services.ipp-usb.enable or a package in
 # services.printing.drivers.
-{...}: {
-  services.printing = {
-    enable = true;
-    webInterface = false;
-    extraConf = ''
-      PreserveJobFiles No
-    '';
-    browsed.enable = false;
-  };
-  services.avahi = {
-    enable = true;
-    nssmdns4 = true; # resolve the printers' .local names
-    openFirewall = true; # mDNS discovery, UDP 5353 (also the default)
-    # answer for this host's own .local name, as resolved did before
-    settings.publish = {
-      disable-publishing = false;
-      publish-addresses = true;
+{
+  config,
+  lib,
+  ...
+}: {
+  options.local.printing.discovery.enable = lib.mkEnableOption "finding network printers by mDNS (Avahi on UDP 5353)";
+
+  config = {
+    services.printing = {
+      enable = true;
+      webInterface = false;
+      extraConf = ''
+        PreserveJobFiles No
+      '';
+      browsed.enable = false;
     };
+    services.avahi = lib.mkIf config.local.printing.discovery.enable {
+      enable = true;
+      nssmdns4 = true; # resolve the printers' .local names
+      openFirewall = true; # mDNS discovery, UDP 5353 (also the default)
+      # answer for this host's own .local name, as resolved did before
+      settings.publish = {
+        disable-publishing = false;
+        publish-addresses = true;
+      };
+    };
+    # one mDNS stack (see Discovery above), and none while discovery is off;
+    # inert on a host without resolved
+    services.resolved.settings.Resolve.MulticastDNS = false;
   };
-  # one mDNS stack (see Discovery above); inert on a host without resolved
-  services.resolved.settings.Resolve.MulticastDNS = false;
 }

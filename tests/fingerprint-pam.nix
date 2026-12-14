@@ -18,10 +18,12 @@
 # without it, "successfully authenticated" could just as well be pam_permit, an
 # empty password, or pam_fprintd being skipped.
 #
-# The last subtest is deliberately a file check: it is the invariant the module
-# exists for -- polkit-1 is the ONLY service whose stack names pam_fprintd -- and
-# the subtests before it are what make "names pam_fprintd" equivalent to "asks for
-# a finger first".
+# The last subtests are deliberately file and unit checks: the invariant the module
+# exists for -- polkit-1 is the ONLY service whose stack names pam_fprintd -- and,
+# on a second node that imports the module with its flag off, that nothing of it is
+# left: no fprintd, no pam_fprintd anywhere, and polkit-1 asking for the password
+# straight away. The subtests before them are what make "names pam_fprintd"
+# equivalent to "asks for a finger first".
 #
 # No private input and no credential: the test user has no password (the
 # fallthrough is meant to fail), so this is safe for the public CI job.
@@ -39,6 +41,7 @@ in
       imports = [
         ../modules/services/fingerprint.nix
       ];
+      local.fingerprint.enable = true;
 
       # fprintd authorises callers through polkit; the laptop gets polkitd from
       # its desktop stack, this node has to say so.
@@ -77,6 +80,16 @@ in
             finally:
                 s.close()
       '';
+    };
+
+    # The same module, imported with local.fingerprint.enable left at its default.
+    nodes.off = {pkgs, ...}: {
+      imports = [
+        ../modules/services/fingerprint.nix
+      ];
+      security.polkit.enable = true;
+      users.users.${user}.isNormalUser = true;
+      environment.systemPackages = [pkgs.pamtester];
     };
 
     testScript = ''
@@ -151,5 +164,19 @@ in
       with subtest("no other PAM service names pam_fprintd"):
           stacks = machine.succeed("grep -l pam_fprintd.so /etc/pam.d/* || true").split()
           assert stacks == ["/etc/pam.d/polkit-1"], stacks
+
+      with subtest("with the flag off: no fprintd, and polkit-1 goes straight to the password"):
+          off.wait_for_unit("multi-user.target")
+          off.fail("systemctl cat fprintd.service")
+          stacks = off.succeed("grep -l pam_fprintd.so /etc/pam.d/* || true").split()
+          assert stacks == [], stacks
+          # stdin is /dev/null: pam_unix's prompt gets no answer and fails at once.
+          # A pam_fprintd in the stack would first wait for a finger, and a broken
+          # stack would fail without prompting, so both the prompt and the failure
+          # must show, and pamtester must exit 1 rather than time out. `||`, not
+          # `;`: the driver runs commands under errexit.
+          out = off.succeed("timeout 10 pamtester polkit-1 ${user} authenticate </dev/null 2>&1 || echo exit=$?")
+          assert "Password:" in out and "Authentication failure" in out, out
+          assert out.strip().endswith("exit=1"), out
     '';
   }

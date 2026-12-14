@@ -79,11 +79,11 @@
         "nixpkgs": "nixpkgs_2"
       },
       "locked": {
-        "lastModified": 1775424606,
-        "narHash": "sha256-OJlTbYoZtZF4SpxVMuqXGg2Hg7m48pBxGYGg8DRtOaY=",
+        "lastModified": 1797207228,
+        "narHash": "sha256-do94n8rr+vL09OM/n7IkePb0iz6foEb4EAhS0auSTt8=",
         "ref": "refs/heads/main",
-        "rev": "136c79cf159f42c5fbcae218e21c5b007332199e",
-        "revCount": 42,
+        "rev": "cd1f033093bac7e6fa4de06b67e7327b081f9ea5",
+        "revCount": 43,
         "type": "git",
         "url": "ssh://git@github.com/nicolasauler/certus_infra.git"
       },
@@ -524,11 +524,11 @@
     },
     "nixos-private": {
       "locked": {
-        "lastModified": 1795715650,
-        "narHash": "sha256-fZ4Qvuz41VblUG2GHwP9xG3lEyGtsLE/VKaEU770bVE=",
+        "lastModified": 1797206391,
+        "narHash": "sha256-L+Gtqcx1/3x8taO0/3JGsPbC6BPmKwao2BorMI4XQMY=",
         "ref": "refs/heads/main",
-        "rev": "59404ef0c0b2bf6bfd922ba1a092cdf3dc832169",
-        "revCount": 2,
+        "rev": "df23e4fb94580524fb6fe4e3fb51de8883eabe23",
+        "revCount": 5,
         "type": "git",
         "url": "ssh://git@github.com/nicolasauler/nixos-private.git"
       },

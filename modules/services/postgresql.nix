@@ -1,4 +1,13 @@
-# Local connections use trust authentication, so the role never needed a password.
+# A development PostgreSQL on port 6543, for this machine only. Nothing listens
+# beyond localhost. A Unix-socket login is the OS user of the same name (`peer`:
+# `sudo -u postgres psql -p 6543` administers), and a TCP login takes the role's
+# password (scram-sha-256), so no local process is a superuser by connecting.
+#
+# No password lives in this public repo. A new cluster creates the finapp role
+# without one; set it with
+#   sudo -u postgres psql -p 6543 -c "ALTER ROLE finapp PASSWORD '…'"
+# An existing cluster keeps its roles and passwords: initialScript runs only when
+# the cluster is created.
 {
   config,
   lib,
@@ -7,26 +16,22 @@
 }: let
   cfg = config.local.postgresql;
 in {
-  options.local.postgresql.enable = lib.mkEnableOption "the local PostgreSQL database";
+  options.local.postgresql.enable = lib.mkEnableOption "a local development PostgreSQL on port 6543";
 
   config = lib.mkIf cfg.enable {
     services.postgresql = {
       enable = true;
       package = pkgs.postgresql;
 
-      enableTCPIP = true;
+      # TCP on localhost only (listen_addresses = localhost).
+      enableTCPIP = false;
       settings.port = 6543;
 
-      # ensureDatabases = ["finapp"];
-      authentication = pkgs.lib.mkOverride 10 ''
-        #type database  DBuser  auth-method
-        local all       all     trust
-
+      authentication = lib.mkOverride 10 ''
         #type database DBuser origin-address auth-method
-        # ipv4
-        host  all      all     127.0.0.1/32   trust
-        # ipv6
-        host all       all     ::1/128        trust
+        local all       all                   peer
+        host  all       all    127.0.0.1/32   scram-sha-256
+        host  all       all    ::1/128        scram-sha-256
       '';
 
       initialScript = pkgs.writeText "backend-initScript" ''

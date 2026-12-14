@@ -135,9 +135,8 @@
       #
       # What must never reach a PUBLIC cache: any
       # `nixosConfigurations.*.config.system.build.toplevel`. Every host's closure
-      # carries unfree software that may not be redistributed, and certus-infra's
-      # observability module also writes its Grafana admin password into desktop's
-      # store in plaintext, so one push of that closure publishes it permanently.
+      # carries unfree software that may not be redistributed, and one push
+      # publishes it permanently.
       #
       # The drivers of `checks.fingerprint-pam` and `checks.printing-on-demand`
       # are safe to push, but note WHY: they are safe by VALUE, not by structure —
@@ -201,6 +200,12 @@
         modules = [
           ./hosts/precision/configuration.nix
         ];
+      };
+      # precision with printer discovery on (modules/services/printing.nix), for the
+      # session that needs it: `nh os test -H precision-printing`. `test` leaves
+      # the boot entry alone, so the next switch or reboot turns discovery off again.
+      precision-printing = self.nixosConfigurations.precision.extendModules {
+        modules = [{local.printing.discovery.enable = true;}];
       };
     };
   };

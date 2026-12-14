@@ -3,6 +3,7 @@
 # and in the NixOS manual (accessible by running ‘nixos-help’).
 {
   config,
+  lib,
   pkgs,
   inputs,
   ...
@@ -10,12 +11,14 @@
   imports = [
     # Include the results of the hardware scan.
     ./hardware-configuration.nix
+    ../../modules/services/zsa-udev.nix
     inputs.home-manager.nixosModules.default
     # Config kept out of this public repo (see flake.nix).
     inputs.nixos-private.nixosModules.precision
     ../../modules/services/fingerprint.nix
     ../../modules/services/printing.nix
     ../../modules/services/audiobox-defaults.nix
+    ../../modules/services/postgresql.nix
   ];
 
   # Bootloader.
@@ -36,6 +39,8 @@
   # Without it tailscaled becomes the sole resolver in resolv.conf and all DNS
   # dies whenever it loses its upstream (link flap, resume, tailnet hiccup).
   services.resolved.enable = true;
+  # LLMNR answers name queries from anyone on the LAN; nothing here uses it.
+  services.resolved.settings.Resolve.LLMNR = false;
   networking.networkmanager.dns = "systemd-resolved";
 
   # Set your time zone.
@@ -121,7 +126,10 @@
   users.users.nic = {
     isNormalUser = true;
     description = "nicolas";
-    extraGroups = ["networkmanager" "wheel" "docker" "uinput" "dialout"];
+    # Not docker (rootful Docker is off here, and its socket would be root without
+    # a password). input/uinput stay: talkd and the foot pedal read and inject
+    # keys as nic.
+    extraGroups = ["networkmanager" "wheel" "uinput" "dialout"];
     packages = with pkgs; [];
   };
 
@@ -184,21 +192,17 @@
 
   # List services that you want to enable:
 
-  # SSH from desktop, and only from desktop: the mirror of desktop's nftables rule,
-  # which takes SSH from this laptop's tailnet address alone.
-  #
-  # Here sshd does the restricting, not the firewall. tailscaled runs in iptables
-  # mode on this host and inserts its ts-input chain first in INPUT, and that chain
-  # accepts everything arriving on tailscale0 before nixos-fw sees it, so no
-  # nixos-fw rule can tell tailnet peers apart. AllowUsers admits nic from desktop's
-  # two tailnet addresses and nobody else, requiring both its key and nic's account
-  # password; nixos-private sets it, with the rule on desktop's side, so the
-  # addresses stay out of this repo. The key is desktop's ~/.ssh/id_ed25519.pub,
-  # also used to sign commits: GitHub's signing key "nixos-desktop",
-  # SHA256:IZenfG+5O7P181YXNgh4sUcfkvf64IsjKPDvsS3zQSg.
+  # SSH from desktop, and only from desktop: the mirror of desktop's sshd. Three
+  # gates, all required. The firewall rules nixos-private adds accept port 22 on
+  # tailscale0 from desktop's tailnet addresses and drop it from everywhere else;
+  # sshd's AllowUsers (also nixos-private) admits nic from those addresses alone;
+  # and login takes desktop's key AND nic's account password. The key is
+  # desktop's ~/.ssh/id_ed25519.pub, also used to sign commits: GitHub's signing
+  # key "nixos-desktop", SHA256:IZenfG+5O7P181YXNgh4sUcfkvf64IsjKPDvsS3zQSg.
   services.openssh = {
     enable = true;
-    # Port 22 is opened on tailscale0 only, below, so the LAN never reaches sshd.
+    # The module's default (true) adds 22 to the global allowed ports, ahead of
+    # the firewall rules that restrict it.
     openFirewall = false;
     # Keys only from users.users.nic below, never from ~/.ssh/authorized_keys.
     authorizedKeysInHomedir = false;
@@ -218,22 +222,27 @@
       message = "precision: services.openssh.settings.AllowUsers is unset. nixos-private sets it to desktop's tailnet addresses; without it sshd accepts desktop's key from every tailnet peer.";
     }
   ];
-  # Redundant while tailscaled accepts all of tailscale0 ahead of nixos-fw, as it
-  # does in its nftables mode too (it writes into the same `filter` table that
-  # iptables-nft uses). It is what still admits desktop if this host's firewall
-  # moves to networking.nftables, whose own table sees the packet after that accept.
-  networking.firewall.interfaces.tailscale0.allowedTCPPorts = [22];
   users.users.nic.openssh.authorizedKeys.keys = [
     "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILy3ExAodweUAWq3torW2iss4A7EXOiZ8GkjjXSGKWhp nic@desktop"
   ];
 
-  services.tailscale.enable = true;
+  services.tailscale = {
+    enable = true;
+    # UDP 41641, Tailscale's own transport; nothing else of it is opened here.
+    openFirewall = true;
+    # Tailscale's own SSH server would answer port 22 on the tailnet itself, past
+    # sshd and all three gates. It is a persisted setting, so state it here.
+    extraSetFlags = ["--ssh=false"];
+  };
 
-  # Open ports in the firewall.
-  # networking.firewall.allowedTCPPorts = [ ... ];
-  # networking.firewall.allowedUDPPorts = [ ... ];
-  # Or disable the firewall altogether.
-  # networking.firewall.enable = false;
+  # nftables, like desktop. With the iptables firewall, tailscaled's ts-input chain
+  # sits first in INPUT and accepts everything arriving on tailscale0 before
+  # nixos-fw sees it, so every port this laptop listens on was open to the whole
+  # tailnet. nixos-fw's own nftables table is a separate base chain: tailscaled's
+  # accept there does not stop this firewall's drop. No TCP port is open but SSH
+  # from desktop (nixos-private).
+  networking.nftables.enable = true;
+  networking.firewall.enable = true;
 
   # This value determines the NixOS release from which the default
   # settings for stateful data, like file locations and database versions
@@ -260,21 +269,21 @@
   # Fingerprint reader: Dell ControlVault 3+ (Broadcom 0a5c:5865, "58200"). Not in
   # stock libfprint; needs Dell's proprietary TOD module, which bundles the Citadel
   # firmware. The udev rules (power/control=auto for the sensor) come from the driver
-  # too. fprintd itself, and the rule that only polkit-1 ever consults it, is
-  # modules/services/fingerprint.nix.
-  services.fprintd.tod = {
+  # too. Off: nothing uses it now. `local.fingerprint.enable = true` brings it back,
+  # and modules/services/fingerprint.nix then lets only polkit-1 consult it.
+  services.fprintd.tod = lib.mkIf config.local.fingerprint.enable {
     enable = true;
     driver = pkgs.libfprint-2-tod1-broadcom-cv3plus;
   };
-  services.udev.packages = [pkgs.libfprint-2-tod1-broadcom-cv3plus];
+  services.udev.packages = lib.mkIf config.local.fingerprint.enable [pkgs.libfprint-2-tod1-broadcom-cv3plus];
 
-  # 1Password is the passkey provider: passkeys live in the vault, the
-  # Firefox extension is unlocked through the desktop app, and the app unlocks with
-  # "system authentication" = polkit -> PAM -> fprintd above. polkitPolicyOwners
-  # installs the polkit action that setting needs; the module also adds the setgid
-  # 1Password-BrowserSupport wrapper the extension talks to. The app is NOT started
-  # with the session: it is rarely needed and sat in RAM all day, so start it when a
-  # passkey prompt asks for it.
+  # 1Password is the passkey provider: passkeys live in the vault, the Firefox
+  # extension is unlocked through the desktop app, and the app unlocks with "system
+  # authentication" = polkit -> PAM (the password, or a fingerprint when
+  # local.fingerprint is on). polkitPolicyOwners installs the polkit action that
+  # setting needs; the module also adds the setgid 1Password-BrowserSupport wrapper
+  # the extension talks to. The app is NOT started with the session: it is rarely
+  # needed and sat in RAM all day, so start it when a passkey prompt asks for it.
   programs._1password-gui = {
     enable = true;
     polkitPolicyOwners = ["nic"];
@@ -352,33 +361,9 @@
     ACTION=="add|change", SUBSYSTEM=="input", KERNEL=="event*", ENV{ID_VENDOR_ID}=="3553", ENV{ID_MODEL_ID}=="b001", ENV{ID_USB_INTERFACE_NUM}=="00", ENV{LIBINPUT_IGNORE_DEVICE}="1"
   '';
 
-  services.postgresql = {
-    enable = true;
-    package = pkgs.postgresql;
-
-    enableTCPIP = true;
-    settings.port = 6543;
-
-    # ensureDatabases = ["finapp"];
-    authentication = pkgs.lib.mkOverride 10 ''
-      #type database  DBuser  auth-method
-      local all       all     trust
-
-      #type database DBuser origin-address auth-method
-      # ipv4
-      host  all      all     127.0.0.1/32   trust
-      # ipv6
-      host all       all     ::1/128        trust
-    '';
-
-    initialScript = pkgs.writeText "backend-initScript" ''
-      CREATE ROLE finapp WITH LOGIN PASSWORD 'finapp' CREATEDB;
-      CREATE DATABASE finapp;
-      GRANT ALL PRIVILEGES ON DATABASE finapp TO finapp;
-    '';
-  };
-
-  hardware.keyboard.zsa.enable = true;
+  # The development database (modules/services/postgresql.nix): localhost only,
+  # `peer` on its socket, passwords over TCP.
+  local.postgresql.enable = true;
 
   fonts = {
     packages = with pkgs; [
@@ -400,9 +385,12 @@
   };
 
   nix.settings = {
-    trusted-users = ["nic"];
+    # Not nic: a trusted user can do anything root can through the Nix daemon,
+    # without sudo's password. The repo's own cache is trusted instead, so the
+    # devShell's extra-substituter keeps working for an untrusted user.
     trusted-substituters = [
       "https://cache.nixos.org/"
+      "https://nicnixos.cachix.org"
     ];
     substituters = [
       "https://hyprland.cachix.org"
@@ -411,6 +399,7 @@
     trusted-public-keys = [
       "hyprland.cachix.org-1:a7pgxzMz7+chwVL3/pzj6jIBMioiJM7ypFP8PwtkuGc="
       "devenv.cachix.org-1:w1cLUi8dv3hnoSPGAuibQv+f9TZLr6cv/Hm9XgU50cw="
+      "nicnixos.cachix.org-1:360nRdjlB+ydcwCGF3V17ojXcvyWqz/SJ3hTarX6Pqs="
     ];
   };
 

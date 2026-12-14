@@ -74,10 +74,9 @@ jobs:
       #   either and this job starts publishing it, with no other signal.
       #
       #   READ THIS BEFORE ADDING A BUILD HERE. Every host's closure carries
-      #   unfree software that may not be redistributed, and desktop's also
-      #   carries certus-infra's Grafana admin password in plaintext, so any
-      #   host toplevel must NEVER be built in a pushing job: a host that joins
-      #   public CI goes in a job without this step.
+      #   unfree software that may not be redistributed, so any host toplevel
+      #   must NEVER be built in a pushing job: a host that joins public CI goes
+      #   in a job without this step.
       - uses: cachix/cachix-action@5f2d7c5294214f71b873db4b969586b980625e71 # v17
         with:
           name: nicnixos
@@ -332,11 +331,15 @@ jobs:
       # (install-nix-action turns show-trace on), and for precision that source
       # includes nixos-private, which exists to keep it unpublished. So its stderr
       # is dropped, and a failure says only that it failed: reproduce it locally.
+      # precision-printing is precision plus one flag; it is evaluated too, since
+      # the flag is only ever flipped by hand.
       - name: Evaluate precision
         run: |
           set -euo pipefail
-          if ! nix eval --raw '.#nixosConfigurations.precision.config.system.build.toplevel.drvPath' 2>/dev/null; then
-            echo "::error::precision failed to evaluate. Its messages would quote nixos-private, so they are not shown; run the same nix eval locally."
-            exit 1
-          fi
-          echo
+          for host in precision precision-printing; do
+            if ! nix eval --raw ".#nixosConfigurations.$host.config.system.build.toplevel.drvPath" 2>/dev/null; then
+              echo "::error::$host failed to evaluate. Its messages would quote nixos-private, so they are not shown; run the same nix eval locally."
+              exit 1
+            fi
+            echo
+          done
