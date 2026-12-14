@@ -94,6 +94,8 @@ in {
 
   gtk.theme.package = pkgs.adw-gtk3;
   gtk.theme.name = "adw-gtk3";
+  # Preserve the GTK4 theme rather than adopting Home Manager's new null default.
+  gtk.gtk4.theme = config.gtk.theme;
 
   gtk.iconTheme.package = gruvboxPlus;
   gtk.iconTheme.name = "GruvboxPlus";

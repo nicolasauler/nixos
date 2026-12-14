@@ -22,7 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -49,7 +49,7 @@ jobs:
 
       # `id` so the check steps below can require that nix actually got
       # installed. See the comment on `checks.printing-on-demand`.
-      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         id: install-nix
         with:
           # No `accept-flake-config`: this flake carries no `nixConfig` (see the
@@ -77,7 +77,7 @@ jobs:
       #   unfree software that may not be redistributed, so any host toplevel
       #   must NEVER be built in a pushing job: a host that joins public CI goes
       #   in a job without this step.
-      - uses: cachix/cachix-action@5f2d7c5294214f71b873db4b969586b980625e71 # v17
+      - uses: cachix/cachix-action@982fc1dcbd6f7b2fc2fffb14df5755bd482f4a1d # v18.0.0
         with:
           name: nicnixos
           # Withhold the secret entirely on anything but `push`. `skipPush` alone
@@ -209,11 +209,11 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: cachix/install-nix-action@13d8dd58da0234aa297dedd986986ccb8e7f3e24 # v31
+      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         with:
           # No `accept-flake-config` here either — and this is the job where it
           # matters most, because `Host evaluation` is the REQUIRED check. Left in,
@@ -239,10 +239,10 @@ jobs:
       # Nothing built it, so nothing complained.
       #
       # Know the limits of eval, because this is a required check:
-      #   - A rename that leaves an ALIAS only warns, and exits 0. notebook is
-      #     green today while warning `hardware.opengl.enable` ->
-      #     `hardware.graphics.enable`. That rot class survives until the alias
-      #     is dropped upstream.
+      #   - A rename that leaves an ALIAS only warns, and exits 0. notebook was
+      #     green even while warning `hardware.opengl.enable` ->
+      #     `hardware.graphics.enable` (now migrated). This rot class survives
+      #     until the alias is dropped upstream.
       #   - A freeform systemd key is SILENTLY DROPPED. Measured: `AlowedCPUs`
       #     for `AllowedCPUs` in a serviceConfig evaluates green, and the service
       #     just loses its CPU pinning with no error anywhere, ever. Option NAMES
