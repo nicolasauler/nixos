@@ -76,7 +76,6 @@
     ];
 
     extraPlugins = with pkgs.vimPlugins; [
-      neodev-nvim
       nvim-nio
       vim-dadbod
       vim-dadbod-ui

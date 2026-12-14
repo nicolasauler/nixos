@@ -341,10 +341,24 @@ re-enumerated, and leaves open file descriptors open; a reboot clears all three.
 
 Both keys are in the host configs here. The tailnet addresses, precision's tailnet
 name and its host key are in `nixos-private`. If a machine gets a new key, update
-the authorized key in the other one's config. If either machine re-registers with
+the authorized key in the other one's config and its entry in
+`modules/programs/git/git.nix` for signature verification. If either machine re-registers with
 Tailscale and gets new addresses (`tailscale status`), or the tailnet is renamed,
 update `nixos-private`: both hosts' `AllowUsers` and firewall rules, and the
 `hostNames` of desktop's pin for precision.
+
+## Git signing and editor
+
+Git signs commits and tags with `~/.ssh/id_ed25519.pub` through Home Manager's
+SSH signing support. `~/.ssh/allowed_signers` trusts the two workstation public
+keys for the same wildcard principals as before; jj also uses this file.
+The keys are stored in this repo rather than fetched from GitHub at evaluation.
+
+Neovim uses the native Nixvim LSP configuration and lazydev for Lua development.
+Kotlin keeps `kotlin-language-server` until the pinned nixpkgs packages JetBrains'
+replacement. Gitsigns' `<leader>hu` now uses upstream's replacement: it toggles
+staging of the hunk **under the cursor**, like `<leader>hs`, rather than undoing
+the last stage anywhere in the file. `]c` and `[c` still move between hunks.
 
 ## Security baseline
 

@@ -1,104 +1,80 @@
-{
+{lib, ...}: {
   programs.nixvim = {
-    plugins.lsp = {
-      enable = true;
-      # inlayHints = true;
-      servers = {
-        # arduino_lsp doesn't work with nvim 0.10
-        # really annoying
-        # arduino_language_server.enable = true;
+    plugins.lspconfig.enable = true;
+    plugins.lazydev.enable = true;
+
+    lsp = {
+      # The legacy module supplied cmp capabilities to each server except clangd.
+      servers = builtins.mapAttrs (_: server:
+        lib.recursiveUpdate {
+          config.capabilities.__raw = ''
+            vim.tbl_deep_extend("force", vim.lsp.protocol.make_client_capabilities(),
+              require("cmp_nvim_lsp").default_capabilities())
+          '';
+        }
+        server) {
         bashls.enable = true;
-        clangd.enable = true;
+        clangd = {
+          enable = true;
+          config.capabilities.__raw = ''
+            vim.tbl_deep_extend("force", vim.lsp.protocol.make_client_capabilities(),
+              { offsetEncoding = { "utf-16" } })
+          '';
+        };
         lua_ls.enable = true;
-        # ltex = {
-        #   enable = true;
-        #   settings.additionalRules = {
-        #     enablePickyRules = true;
-        #     languageModel = "/home/nic/models/ngrams/";
-        #     motherTongue = "en-GB";
-        #   };
-        # };
+        # kotlin_lsp is not packaged by the pinned nixpkgs yet.
         kotlin_language_server.enable = true;
         nil_ls = {
           enable = true;
-          settings.formatting.command = ["alejandra"];
-          # settings.formatting.command = [ "nixpkgs-fmt" ];
+          config.settings.nil.formatting.command = ["alejandra"];
         };
         pyright.enable = true;
-        # rust-analyzer = {
-        #   enable = true;
-        #   installCargo = false;
-        #   installRustc = false;
-        # };
         svelte.enable = true;
-        ts_ls.enable = true;
+        ts_ls = {
+          enable = true;
+          # Preserve the filetypes supplied by the legacy Nixvim LSP module.
+          config.filetypes = [
+            "javascript"
+            "javascriptreact"
+            "javascript.jsx"
+            "typescript"
+            "typescriptreact"
+            "typescript.tsx"
+          ];
+        };
         yamlls.enable = true;
         zls.enable = true;
       };
 
-      keymaps = {
-        # diagnostic = {
-        #   "[d" = {
-        #     action = "goto_prev";
-        #     desc = "Go to prev diagnostic";
-        #   };
-        #   "]d" = {
-        #     action = "goto_next";
-        #     desc = "Go to next diagnostic";
-        #   };
-        #   "<leader>ld" = {
-        #     action = "open_float";
-        #     desc = "Show Line Diagnostics";
-        #   };
-        # };
-
-        lspBuf = {
-          # "<leader>ca" = {
-          #   action = "code_action";
-          #   desc = "Code Actions";
-          # };
-          # "<leader>rn" = {
-          #   action = "rename";
-          #   desc = "Rename Symbol";
-          # };
-          "<leader>f" = {
-            action = "format";
+      keymaps = [
+        {
+          key = "<leader>f";
+          mode = "n";
+          lspBufAction = "format";
+          options = {
+            silent = false;
             desc = "Format";
           };
-          # "gd" = {
-          #   action = "definition";
-          #   desc = "Goto definition (assignment)";
-          # };
-          # "gD" = {
-          #   action = "declaration";
-          #   desc = "Goto declaration (first occurrence)";
-          # };
-          # "gt" = {
-          #   action = "type_definition";
-          #   desc = "Goto Type Defition";
-          # };
-          # "gi" = {
-          #   action = "implementation";
-          #   desc = "Goto Implementation";
-          # };
-          # "K" = {
-          #   action = "hover";
-          #   desc = "Hover";
-          # };
-          # "<leader>gr" = {
-          #   action = "references";
-          #   desc = "References to thing";
-          # };
-          "<leader>sh" = {
-            action = "signature_help";
+        }
+        {
+          key = "<leader>sh";
+          mode = "n";
+          lspBufAction = "signature_help";
+          options = {
+            silent = false;
             desc = "Signature Help";
           };
-          "<leader>vws" = {
-            action = "workspace_symbol";
+        }
+        {
+          key = "<leader>vws";
+          mode = "n";
+          lspBufAction = "workspace_symbol";
+          options = {
+            silent = false;
             desc = "Workspace symbol";
           };
-        };
-      };
+        }
+      ];
     };
 
     plugins.zig = {

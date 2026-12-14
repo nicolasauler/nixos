@@ -18,7 +18,7 @@
             __unkeyed-2 = "prettier";
             stop_after_first = true;
           };
-          lua = ["stylua "];
+          lua = ["stylua"];
           markdown = {
             __unkeyed-1 = "prettierd";
             __unkeyed-2 = "prettier";
@@ -32,7 +32,7 @@
           };
           python = ["isort" "black"];
           rust = ["rustfmt"];
-          sh = ["shfmt "];
+          sh = ["shfmt"];
           sql = {
             __unkeyed-1 = "pg_format";
             __unkeyed-2 = "sql_formatter";
