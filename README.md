@@ -489,8 +489,10 @@ one in Meet, keep the call quiet and check that its level bar moves when you
 talk.
 
 Precision uses BlueZ 5.88 for its Bluetooth parser memory-safety fixes, with a
-temporary source override while nixpkgs has 5.87. After switching, re-run the
-AirPods call checks: mic and playback in Meet, mute/unmute around headset/music
+temporary source override while nixpkgs has 5.87. Switching leaves the running
+Bluetooth daemon unchanged. Before checking the new version, reboot or deliberately
+run `sudo systemctl restart bluetooth` (this disconnects Bluetooth devices).
+Then re-run the AirPods call checks: mic and playback in Meet, mute/unmute around headset/music
 profile switches, reconnect while muted, and suspend/resume followed by another
 call. These require the real headset; source comparisons are not a hardware test.
 
