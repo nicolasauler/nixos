@@ -48,6 +48,30 @@ a public cache.
 holding the host config that stays out of this public repo, so building either
 needs read access to it. Its README has precision's one-time setup.
 
+## Starting a session
+
+Log in on tty1 and Hyprland starts: the login profile runs `exec start-hyprland`
+there (`modules/programs/hyprland/session.nix`), on all three machines. Quitting
+Hyprland (Super+Shift+E) logs you out back to the tty1 login prompt.
+
+For a plain shell, use another console: Ctrl+Alt+F2 (or F3…F6) and log in there.
+Only tty1 starts Hyprland, and only when no Hyprland of yours is already running,
+so a broken session never locks you out. `start-hyprland` by hand still works
+from any of them.
+
+`start-hyprland` is Hyprland's own launcher: it restarts Hyprland in safe mode
+if it crashes. Hyprland then runs the systemd side of the session itself: it
+imports `WAYLAND_DISPLAY` and friends into the systemd and D-Bus activation
+environments and starts its packaged `hyprland-session.target`, which pulls in
+`graphical-session.target` and with it the session services (the polkit agent
+everywhere, hypridle and cliphist on desktop and precision, talkd and the foot
+pedal on precision). On exit it stops them. Home Manager's own copy of that
+(`wayland.windowManager.hyprland.systemd`) is off: it restarted the whole session
+right after login. There is no display manager and no UWSM.
+
+`nix build .#checks.x86_64-linux.hyprland-session` boots a VM that logs in on
+tty1 and checks all of the above; see "Checks".
+
 ## Keyboard troubleshooting
 
 Keymapp uses the stock nixpkgs package. The old patchelf 0.19.2 workaround was
@@ -609,9 +633,10 @@ minutes and hit the timeout.
 ```
 nix build .#checks.x86_64-linux.fingerprint-pam          # public inputs only
 nix build .#checks.x86_64-linux.printing-on-demand       # public inputs only
+nix build .#checks.x86_64-linux.hyprland-session         # public inputs, local only
 ```
 
-Both boot real VMs and need `/dev/kvm`. `fingerprint-pam` takes about a minute
+All three boot real VMs and need `/dev/kvm`. `fingerprint-pam` takes about a minute
 warm; `printing-on-demand` waits out cupsd's idle timeout and takes nearly three.
 `fingerprint-pam` proves, against libfprint's virtual reader, that `polkit-1`
 accepts a fingerprint on its own and is the only PAM service that consults the
@@ -620,6 +645,14 @@ simulator, that a printer announced over mDNS prints for an ordinary user with n
 driver and no queue, that no other host can reach CUPS or wake it, and that cupsd
 starts only when something prints and exits by itself afterwards, with the module's
 on-demand settings reverted as the control.
+
+`hyprland-session` logs a user in on tty1 ten times through getty's autologin and
+proves, with the flake's Hyprland under Mesa's software renderer, that each login
+starts Hyprland through `start-hyprland`, that Hyprland's packaged
+`hyprland-session.target` brings up `graphical-session.target` and hypridle once
+per session, that quitting Hyprland stops them, and that tty2 stays a shell. It
+takes about a minute warm. CI doesn't run it: the flake's Hyprland is in no cache
+CI reads, and building it cold takes most of the job's 30 minutes.
 
 **Never build a host toplevel in a job that pushes to a cache.** Every host's
 closure carries unfree software that may not be redistributed.

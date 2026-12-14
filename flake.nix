@@ -170,6 +170,13 @@
       encrypted-dns = import ./tests/encrypted-dns.nix {
         inherit pkgs;
       };
+      # Imports ./modules/programs/hyprland/session.nix with Home Manager and the
+      # flake's Hyprland, both public inputs. Its user has no password either.
+      # Not in CI: no cache CI reads has the flake's Hyprland (README, "Checks").
+      hyprland-session = import ./tests/hyprland-session.nix {
+        inherit pkgs;
+        inherit (inputs) home-manager hyprland;
+      };
     };
 
     # The Voyager's firmware, built here rather than in Oryx so it can carry a QMK
