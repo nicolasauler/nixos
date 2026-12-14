@@ -2,11 +2,10 @@
   config,
   lib,
   pkgs,
-  inputs,
   ...
 }: {
   imports = [
-    inputs.nix-colors.homeManagerModules.default
+    ../../modules/home/color-scheme.nix
     ../../modules/programs/alacritty.nix
     # direnv, so this repo's tracked `.envrc` (`use flake`) actually loads here.
     # Without it the devShell never activates, which means no alejandra and the
@@ -30,8 +29,6 @@
   ];
 
   programs.waybar.settings.mainBar.modules-right = lib.mkAfter ["battery"];
-
-  colorScheme = inputs.nix-colors.colorSchemes.gruvbox-dark-medium;
 
   # Home Manager needs a bit of information about you and the paths it should
   # manage.

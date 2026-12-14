@@ -2,12 +2,11 @@
   config,
   lib,
   pkgs,
-  inputs,
   waybarLabel,
   ...
 }: {
   imports = [
-    inputs.nix-colors.homeManagerModules.default
+    ../../modules/home/color-scheme.nix
     ../../modules/programs/alacritty.nix
     ../../modules/programs/cliphist.nix
     ../../modules/programs/direnv.nix
@@ -64,8 +63,6 @@
       tooltip-format = "NVMe controller 0 composite temperature: {temperatureC}°C";
     };
   };
-
-  colorScheme = inputs.nix-colors.colorSchemes.gruvbox-dark-medium;
 
   # Home Manager needs a bit of information about you and the paths it should
   # manage.

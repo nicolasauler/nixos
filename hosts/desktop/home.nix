@@ -1,6 +1,5 @@
 {
   config,
-  inputs,
   lib,
   osConfig,
   pkgs,
@@ -74,7 +73,7 @@
   };
 in {
   imports = [
-    inputs.nix-colors.homeManagerModules.default
+    ../../modules/home/color-scheme.nix
     ../../modules/programs/alacritty.nix
     ../../modules/programs/cliphist.nix
     ../../modules/programs/direnv.nix
@@ -97,8 +96,6 @@ in {
     ../../modules/programs/zathura.nix
     ../../modules/programs/zellij.nix
   ];
-
-  colorScheme = inputs.nix-colors.colorSchemes.gruvbox-dark-medium;
 
   # Temperatures go in tooltips: CPU and SSD lead the per-CPU strip's, the GPU's
   # is the GPU widget's.

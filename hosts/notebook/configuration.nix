@@ -160,7 +160,7 @@
   programs.hyprland.package = inputs.hyprland.packages."${pkgs.stdenv.hostPlatform.system}".hyprland;
 
   hardware = {
-    opengl.enable = true;
+    graphics.enable = true;
     cpu.intel.updateMicrocode = true;
   };
 

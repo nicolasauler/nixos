@@ -93,6 +93,8 @@ in
     };
 
     testScript = ''
+      from datetime import timedelta
+
       machine.wait_for_unit("multi-user.target")
 
 
@@ -106,7 +108,7 @@ in
 
       def wait_exit(log):
           # the launching shell is gone, so init reaps the process on exit
-          machine.wait_until_succeeds(f"! kill -0 $(cat {log}.pid) 2>/dev/null", timeout=120)
+          machine.wait_until_succeeds(f"! kill -0 $(cat {log}.pid) 2>/dev/null", timeout=timedelta(seconds=120))
 
 
       def verify_starts():
@@ -123,7 +125,7 @@ in
           machine.wait_until_succeeds(
               "[ $(journalctl -b -o cat | grep -c 'VerifyStart completed successfully')"
               f" -gt {seen} ]",
-              timeout=60,
+              timeout=timedelta(seconds=60),
           )
           touch(finger_id)
           return seen + 1

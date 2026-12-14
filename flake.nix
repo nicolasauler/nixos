@@ -37,7 +37,6 @@
       inputs.nixpkgs.follows = "nixpkgs";
     };
 
-    nix-colors.url = "github:misterio77/nix-colors";
     # stylix.url = "github:danth/stylix";
 
     hyprland.url = "github:hyprwm/Hyprland";
@@ -54,10 +53,11 @@
 
     certus-infra = {
       url = "git+ssh://git@github.com/nicolasauler/certus_infra.git";
-      # desktop uses only certus-infra's observability module. Its CI input is
-      # unused here, so `follows = ""` points it at this flake itself instead of
-      # locking it into this flake.lock, which is public.
+      inputs.nixpkgs.follows = "nixpkgs";
+      # Only the observability module is used. Keep unused inputs out of this
+      # public lock: an empty follows points them at this flake itself.
       inputs.buildbot-nix.follows = "";
+      inputs.bencher.follows = "";
     };
     # certus-infra.url = "git+file:///home/nic/certus/certus_infra.git/main";
   };
