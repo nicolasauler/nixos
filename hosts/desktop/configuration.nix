@@ -117,8 +117,13 @@
     enable = true;
     # A published port binds 127.0.0.1 unless the container asks for another
     # address: Docker's own forwarding rules would otherwise put it on the LAN and
-    # the tailnet past this host's firewall.
-    daemon.settings.ip = "127.0.0.1";
+    # the tailnet past this host's firewall. `ip` covers the default bridge only;
+    # default-network-opts covers networks created later (Compose's own, say).
+    # Existing networks and containers keep their bindings until recreated.
+    daemon.settings = {
+      ip = "127.0.0.1";
+      default-network-opts.bridge."com.docker.network.bridge.host_binding_ipv4" = "127.0.0.1";
+    };
   };
   virtualisation.podman.enable = true;
 

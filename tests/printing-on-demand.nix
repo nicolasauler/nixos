@@ -79,18 +79,24 @@
       after = ["network-addresses-eth1.service"];
     };
   };
-  laptop = extra: {
-    imports = [
-      ../modules/services/printing.nix
-      avahiAfterAddresses
-      extra
-    ];
-    local.printing.discovery.enable = true;
+  laptopWith = discovery: extra: {
+    # avahiAfterAddresses only where Avahi runs: on a node without it, naming the
+    # unit would create a stray avahi-daemon.service.
+    imports =
+      [
+        ../modules/services/printing.nix
+        extra
+      ]
+      ++ pkgs.lib.optional discovery avahiAfterAddresses;
+    local.printing.discovery.enable = discovery;
+    # precision's firewall backend
+    networking.nftables.enable = true;
     # precision's resolver, so NSS has precision's hosts order and resolved is
     # there to be a second mDNS stack
     services.resolved.enable = true;
     users.users.${user}.isNormalUser = true;
   };
+  laptop = laptopWith true;
 in
   pkgs.testers.runNixOSTest {
     name = "printing-on-demand";
@@ -107,6 +113,10 @@ in
           browsed.enable = lib.mkForce true;
         };
       });
+
+      # precision's default: the module with discovery off. It prints only to a
+      # queue made with the printer's URI.
+      quiet = laptopWith false {};
 
       printer = {pkgs, ...}: {
         imports = [avahiAfterAddresses];
@@ -144,7 +154,7 @@ in
       from datetime import timedelta
 
       start_all()
-      for m in (printer, laptop, stock):
+      for m in (printer, laptop, stock, quiet):
           m.wait_for_unit("multi-user.target")
 
 
@@ -209,5 +219,16 @@ in
           laptop.wait_for_unit("cups.service")
           # the printer numbers its own jobs, so the second document is 2-*
           printer.wait_until_succeeds("test -s ${spool}/2-*", timeout=timedelta(seconds=120))
+
+      with subtest("with discovery off, nothing on the laptop speaks mDNS"):
+          quiet.fail("systemctl cat avahi-daemon.service")
+          listeners = quiet.succeed("ss -Hlunp 'sport = :5353'").strip()
+          assert listeners == "", listeners
+          assert "${queue}" not in quiet.succeed("lpstat -e || true")
+
+      with subtest("with discovery off, a queue made from the printer's URI still prints"):
+          quiet.succeed("lpadmin -p direct -E -v ipp://printer:${toString port}/ipp/print -m everywhere")
+          quiet.succeed("runuser -u ${user} -- lp -d direct ${page}")
+          printer.wait_until_succeeds("test -s ${spool}/3-*", timeout=timedelta(seconds=120))
     '';
   }

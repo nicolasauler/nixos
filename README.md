@@ -320,16 +320,22 @@ the tailnet past all three gates.
 
 The key's passphrase unlocks the key locally; it is not nic's account password.
 Before switching a machine to this policy, make sure nic's password works on it
-(`sudo -k; sudo true` asks for it). Then switch it from its own console, or keep a
-session to it open:
+(`sudo -k; sudo true` asks for it). Then switch it at its own console, not over
+SSH: a session to the machine being switched can close under you. If it ran
+through Tailscale's SSH, turning that off closes it, and on desktop a fail2ban
+ban drops the banned address's open connections too.
 
 ```sh
 nixos-rebuild switch --sudo --flake /home/nic/nixos#<host>
 ```
 
-The switch restarts sshd's listener; connections already open stay up. From the
-other machine, open a fresh connection with `ssh -S none <host>`: it must ask for
-the password after the key. Close the old session only once that works.
+One machine at a time: desktop first, then from precision open a fresh
+connection with `ssh -S none desktop`, which must ask for the password after the
+key. Then precision, and test `ssh -S none precision` from desktop.
+
+Then reboot each machine. A switch changes account groups for new logins only,
+keeps the device nodes udev created under the old ZSA rule until they are
+re-enumerated, and leaves open file descriptors open; a reboot clears all three.
 
 Both keys are in the host configs here. The tailnet addresses, precision's tailnet
 name and its host key are in `nixos-private`. If a machine gets a new key, update
@@ -343,8 +349,8 @@ update `nixos-private`: both hosts' `AllowUsers` and firewall rules, and the
 On both machines, code running as nic is not root without sudo's password:
 
 - nic is not a Nix trusted user. The repo's cache (`nicnixos`) is a trusted
-  substituter instead, so the devShell's cache keeps working; copying store paths
-  to a machine (`nix copy --to`) needs root there now.
+  substituter instead, so the devShell's cache keeps working. Copying unsigned
+  store paths built elsewhere to a machine (`nix copy --to`) needs root there now.
 - desktop: no passwordless sudo rules, and nic is not in the `docker` group (`sudo
   docker`, or rootless podman). A container port binds 127.0.0.1 unless it names
   another address. Nothing on desktop needs nic in `input`/`uinput`.
@@ -501,7 +507,7 @@ Two jobs, and only one of them gates a merge.
 
 | job | required | needs KVM | what it does |
 |---|---|---|---|
-| `Host evaluation` | **yes** | no | evaluates `notebook`, `precision` toplevels |
+| `Host evaluation` | **yes** | no | evaluates `notebook`, `precision` and `precision-printing` toplevels |
 | `NixOS VM checks` | no | yes | builds and boots `checks.fingerprint-pam`, `checks.printing-on-demand` |
 
 `desktop` is absent from `Host evaluation` because it imports a private
