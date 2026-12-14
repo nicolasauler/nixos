@@ -212,9 +212,6 @@ in {
   programs.bash = {
     enable = true;
     enableCompletion = true;
-    bashrcExtra = ''
-      export PATH="$HOME/.local/bin:$PATH"
-    '';
     initExtra = ''
       if [[ -z "$SSH_CLIENT" && -z "$SSH_TTY" ]]; then
         eval "$(zellij setup --generate-auto-start bash)"

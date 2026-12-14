@@ -53,6 +53,10 @@ needs read access to it. Its README has precision's one-time setup.
 Log in on tty1 and Hyprland starts: the login profile runs `exec start-hyprland`
 there (`modules/programs/hyprland/session.nix`), on all three machines. Quitting
 Hyprland (Super+Shift+E) logs you out back to the tty1 login prompt.
+This pinned Hyprland can crash during cleanup (observed in the VM), after stopping
+the session; its launcher may then restart it in safe mode. If that happens,
+switch to tty2, save work, and run `loginctl terminate-user "$USER"` to end all
+your sessions. `coredumpctl list | grep Hyprland` shows the crash.
 
 For a plain shell, use another console: Ctrl+Alt+F2 (or F3…F6) and log in there.
 Only tty1 starts Hyprland, and only when no Hyprland of yours is already running,
@@ -60,14 +64,16 @@ so a broken session never locks you out. `start-hyprland` by hand still works
 from any of them.
 
 `start-hyprland` is Hyprland's own launcher: it restarts Hyprland in safe mode
-if it crashes. Hyprland then runs the systemd side of the session itself: it
-imports `WAYLAND_DISPLAY` and friends into the systemd and D-Bus activation
-environments and starts its packaged `hyprland-session.target`, which pulls in
-`graphical-session.target` and with it the session services (the polkit agent
-everywhere, hypridle and cliphist on desktop and precision, talkd and the foot
-pedal on precision). On exit it stops them. Home Manager's own copy of that
-(`wayland.windowManager.hyprland.systemd`) is off: it restarted the whole session
-right after login. There is no display manager and no UWSM.
+if it crashes. Home Manager owns the session target: its startup hook imports
+the environment into D-Bus and systemd, then starts `hyprland-session.target`.
+The target pulls in `graphical-session.target` and the session services (the
+polkit agent everywhere, hypridle and cliphist on desktop and precision, talkd
+and the foot pedal on precision). Its shutdown hook stops the target.
+`HYPRLAND_NO_SD_TARGET=1` disables Hyprland's competing target lifecycle, including
+for manual launches. Hyprland's own asynchronous import/start could otherwise
+skip hypridle before `WAYLAND_DISPLAY` was imported. HM's default stop-then-start
+is replaced by start only: no session restart at login. There is no display
+manager and no UWSM.
 
 `nix build .#checks.x86_64-linux.hyprland-session` boots a VM that logs in on
 tty1 and checks all of the above; see "Checks".
@@ -646,13 +652,14 @@ driver and no queue, that no other host can reach CUPS or wake it, and that cups
 starts only when something prints and exits by itself afterwards, with the module's
 on-demand settings reverted as the control.
 
-`hyprland-session` logs a user in on tty1 ten times through getty's autologin and
-proves, with the flake's Hyprland under Mesa's software renderer, that each login
-starts Hyprland through `start-hyprland`, that Hyprland's packaged
-`hyprland-session.target` brings up `graphical-session.target` and hypridle once
-per session, that quitting Hyprland stops them, and that tty2 stays a shell. It
-takes about a minute warm. CI doesn't run it: the flake's Hyprland is in no cache
-CI reads, and building it cold takes most of the job's 30 minutes.
+`hyprland-session` first logs in on tty2 with tty1 held back and proves it is a
+usable shell without a compositor. It then starts real Hyprland sessions on tty1
+under Mesa's software renderer. Test-only wrappers hold back both environment
+imports: the targets and hypridle must stay inactive until HM's import is
+released, then start once even while Hyprland's own import remains blocked.
+Quitting Hyprland must stop the session and hypridle. CI doesn't run it: the
+flake's Hyprland is in no cache CI reads, and building it cold takes most of the
+job's 30 minutes.
 
 **Never build a host toplevel in a job that pushes to a cache.** Every host's
 closure carries unfree software that may not be redistributed.

@@ -10,7 +10,7 @@
 
     # hand-written Lua config: HM's settings->lua renderer is still young
     # (open rendering bugs as of June 2026), so bypass it entirely.
-    # The generated hyprland.lua is just a require() loader.
+    # HM adds the require() loader and ordered session hooks (session.nix).
     configType = "lua";
     extraLuaFiles."main" = ./hyprland.lua;
   };

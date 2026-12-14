@@ -3,25 +3,36 @@
 # Logging in on tty1 starts Hyprland; every other TTY stays a plain shell, so a
 # broken session never locks you out (Ctrl+Alt+F2, log in, fix, switch).
 #
-# Hyprland (0.57 and later) runs the session's systemd side itself when nothing
-# else launched it: it imports WAYLAND_DISPLAY and friends into the systemd and
-# D-Bus activation environments, starts its own hyprland-session.target (shipped
-# in the package, found through /run/current-system/sw/share/systemd/user), which
-# binds graphical-session.target, and stops graphical-session.target on exit. The
-# session's services (hypridle, the polkit agent, cliphist, talkd, ...) are
-# WantedBy and PartOf graphical-session.target, so that is what starts them.
+# Home Manager owns the session target: its hook imports the environment before
+# starting it. Hyprland's built-in import and target start race each other, which
+# can skip hypridle's WAYLAND_DISPLAY condition and leave idle locking disabled.
 {
   config,
   lib,
   ...
 }: {
-  # Home Manager's integration did all of the above a second time: its startup
-  # hook re-imported the environment and then stopped and restarted
-  # hyprland-session.target, which took graphical-session.target and every
-  # session service down and up again right after login (hyprwm/Hyprland#15688),
-  # and its own hyprland-session.target shadowed Hyprland's. Hyprland's wiki
-  # (Configuring/Extra/Systemd) says to drop it.
-  wayland.windowManager.hyprland.systemd.enable = false;
+  # Apply to manual starts from other TTYs too, not just the tty1 auto-start.
+  # With this set Hyprland neither starts nor stops the session target.
+  home.sessionVariables.HYPRLAND_NO_SD_TARGET = "1";
+  # ~/.bashrc runs too late for the compositor and services it launches.
+  home.sessionPath = ["$HOME/.local/bin"];
+
+  wayland.windowManager.hyprland.systemd = {
+    enable = true;
+    # HM chains these after dbus-update-activation-environment with &&.
+    # Never stop a freshly started graphical session just to start it again.
+    extraCommands = ["systemctl --user start hyprland-session.target"];
+    variables = [
+      "DISPLAY"
+      "WAYLAND_DISPLAY"
+      "HYPRLAND_INSTANCE_SIGNATURE"
+      "XDG_CURRENT_DESKTOP"
+      "XDG_SESSION_TYPE"
+      "PATH"
+      "XDG_DATA_DIRS"
+      "QT_QPA_PLATFORMTHEME"
+    ];
+  };
 
   # Runs from ~/.profile, which bash reads for login shells only and before
   # ~/.bashrc, so before the zellij auto-start there. `exec` makes Hyprland the
@@ -36,8 +47,15 @@
   programs.bash.profileExtra = let
     hyprland = config.wayland.windowManager.hyprland.finalPackage;
   in ''
-    if [[ $- == *i* && $(tty) == /dev/tty1 && -z $(${lib.getExe' hyprland "hyprctl"} instances) ]]; then
-      exec ${lib.getExe' hyprland "start-hyprland"}
+    if [[ $- == *i* ]] && shopt -q login_shell && [[ $(tty) == /dev/tty1 ]]; then
+      if hyprland_instances=$(${lib.getExe' hyprland "hyprctl"} instances); then
+        if [[ -z $hyprland_instances ]]; then
+          exec ${lib.getExe' hyprland "start-hyprland"}
+        fi
+      else
+        printf '%s\n' 'Hyprland auto-start skipped: could not check running instances.' >&2
+      fi
+      unset hyprland_instances
     fi
   '';
 }
