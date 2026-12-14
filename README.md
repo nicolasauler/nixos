@@ -48,6 +48,41 @@ a public cache.
 holding the host config that stays out of this public repo, so building either
 needs read access to it. Its README has precision's one-time setup.
 
+## Starting a session
+
+Log in on tty1 and Hyprland starts: the login profile runs `exec start-hyprland`
+there (`modules/programs/hyprland/session.nix`), on all three machines. Quitting
+Hyprland (Super+Shift+E) logs you out back to the tty1 login prompt.
+This pinned Hyprland can crash during cleanup (observed in the VM), after stopping
+the session; its launcher may then restart it in safe mode. If that happens,
+switch to tty2, save work, and run `loginctl terminate-user "$USER"` to end all
+your sessions. `coredumpctl list | grep Hyprland` shows the crash.
+
+For a plain shell, use another console: Ctrl+Alt+F2 (or F3…F6) and log in there.
+Only tty1 starts Hyprland, and only when no Hyprland of yours is already running,
+so a broken session never locks you out. `start-hyprland` by hand still works
+from any of them.
+
+`start-hyprland` is Hyprland's own launcher: after a crash it restarts Hyprland
+in safe mode, locked if the screen was locked (`lockedCrash`). Safe mode uses
+Hyprland's own target management because it bypasses the Home Manager config.
+We leave that native behavior enabled, as on main before this change.
+
+Normal sessions retain Home Manager's default systemd integration: import the
+environment, then stop and start `hyprland-session.target`. That rechecks
+hypridle's `WAYLAND_DISPLAY` condition after import even if Hyprland's native
+target start won its asynchronous import/start race. The trade-off is one
+session-service restart at login, not removal of duplicate startup. The target
+pulls in `graphical-session.target` and its services (the polkit agent everywhere,
+hypridle and cliphist on desktop and precision, talkd and the foot pedal on
+precision). Shutdown hooks stop the target on normal exit. There is no display
+manager and no UWSM.
+
+`nix build .#checks.x86_64-linux.hyprland-session` boots a VM that checks the tty1
+start, the recovery from a late environment import, the shutdown, and that tty2
+stays a shell; it doesn't crash Hyprland or exercise the locked restart. See
+"Checks".
+
 ## Keyboard troubleshooting
 
 Keymapp uses the stock nixpkgs package. The old patchelf 0.19.2 workaround was
@@ -609,9 +644,10 @@ minutes and hit the timeout.
 ```
 nix build .#checks.x86_64-linux.fingerprint-pam          # public inputs only
 nix build .#checks.x86_64-linux.printing-on-demand       # public inputs only
+nix build .#checks.x86_64-linux.hyprland-session         # public inputs, local only
 ```
 
-Both boot real VMs and need `/dev/kvm`. `fingerprint-pam` takes about a minute
+All three boot real VMs and need `/dev/kvm`. `fingerprint-pam` takes about a minute
 warm; `printing-on-demand` waits out cupsd's idle timeout and takes nearly three.
 `fingerprint-pam` proves, against libfprint's virtual reader, that `polkit-1`
 accepts a fingerprint on its own and is the only PAM service that consults the
@@ -620,6 +656,16 @@ simulator, that a printer announced over mDNS prints for an ordinary user with n
 driver and no queue, that no other host can reach CUPS or wake it, and that cupsd
 starts only when something prints and exits by itself afterwards, with the module's
 on-demand settings reverted as the control.
+
+`hyprland-session` first logs in on tty2 with tty1 held back and proves it is a
+usable shell without a compositor. It then starts real Hyprland sessions on tty1
+under Mesa's software renderer. Test-only wrappers hold back both environment
+imports so the native target starts before hypridle's environment is ready.
+Releasing HM's import must recover hypridle with `WAYLAND_DISPLAY` in its process
+environment even while Hyprland's own import remains blocked.
+Quitting Hyprland must stop the session and hypridle. CI doesn't run it: the
+flake's Hyprland is in no cache CI reads, and building it cold takes most of the
+job's 30 minutes.
 
 **Never build a host toplevel in a job that pushes to a cache.** Every host's
 closure carries unfree software that may not be redistributed.
