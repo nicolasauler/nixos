@@ -149,7 +149,7 @@ in
       };
     };
 
-    testScript = ''
+    testScript = {nodes, ...}: ''
       import time
       from datetime import timedelta
 
@@ -227,7 +227,10 @@ in
           assert "${queue}" not in quiet.succeed("lpstat -e || true")
 
       with subtest("with discovery off, a queue made from the printer's URI still prints"):
-          quiet.succeed("lpadmin -p direct -E -v ipp://printer:${toString port}/ipp/print -m everywhere")
+          # The printer's address, not its name: ippeveprinter refuses a Host
+          # header that is neither its own .local name nor an address ("Bad Host:
+          # header 'printer'"), and .local names need the mDNS this node lacks.
+          quiet.succeed("lpadmin -p direct -E -v ipp://${nodes.printer.networking.primaryIPAddress}:${toString port}/ipp/print -m everywhere")
           quiet.succeed("runuser -u ${user} -- lp -d direct ${page}")
           printer.wait_until_succeeds("test -s ${spool}/3-*", timeout=timedelta(seconds=120))
     '';

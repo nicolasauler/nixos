@@ -349,8 +349,9 @@ update `nixos-private`: both hosts' `AllowUsers` and firewall rules, and the
 On both machines, code running as nic is not root without sudo's password:
 
 - nic is not a Nix trusted user. The repo's cache (`nicnixos`) is a trusted
-  substituter instead, so the devShell's cache keeps working. Copying unsigned
-  store paths built elsewhere to a machine (`nix copy --to`) needs root there now.
+  substituter instead, so the devShell's cache keeps working. Copying unsigned,
+  non-content-addressed store paths built elsewhere to a machine (`nix copy --to`)
+  needs root there now.
 - desktop: no passwordless sudo rules, and nic is not in the `docker` group (`sudo
   docker`, or rootless podman). A container port binds 127.0.0.1 unless it names
   another address. Nothing on desktop needs nic in `input`/`uinput`.

@@ -170,8 +170,12 @@ in
           off.fail("systemctl cat fprintd.service")
           stacks = off.succeed("grep -l pam_fprintd.so /etc/pam.d/* || true").split()
           assert stacks == [], stacks
-          # stdin is /dev/null, so the password conversation fails at once; a
-          # pam_fprintd in the stack would first wait for a finger, for longer
-          off.succeed("timeout 10 sh -c '! pamtester polkit-1 ${user} authenticate </dev/null'")
+          # stdin is /dev/null: pam_unix's prompt gets no answer and fails at once.
+          # A pam_fprintd in the stack would first wait for a finger, and a broken
+          # stack would fail without prompting, so both the prompt and the failure
+          # must show, and pamtester must exit 1 rather than time out.
+          out = off.succeed("timeout 10 pamtester polkit-1 ${user} authenticate </dev/null 2>&1; echo exit=$?")
+          assert "Password:" in out and "Authentication failure" in out, out
+          assert out.strip().endswith("exit=1"), out
     '';
   }
