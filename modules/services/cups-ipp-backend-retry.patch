@@ -3,10 +3,10 @@ Restore the 2.4.19 exit status for a job the printer did not take.
 CUPS 2.4.20's change for Issue #1703 (9617e83a on master) dropped the branch
 that returned CUPS_BACKEND_RETRY_CURRENT for any other IPP error. Since then,
 when a printer answers server-error-busy or service-unavailable to the job's
-creation and the document comes on stdin (as it always does from cupsd), the
-backend waits 10 s, gives up, and exits with CUPS_BACKEND_OK: cupsd marks the
-job completed and it is never printed. Upstream master and 2.4.x still lack the
-branch (checked 2026-12-14).
+creation and the document comes on stdin (as it does for this module's filtered
+jobs), the backend waits 10 s, gives up, and exits with CUPS_BACKEND_OK: cupsd
+marks the job completed and it is never printed. Upstream master and 2.4.x still
+lack the branch (checked 2026-12-14).
 
 --- a/backend/ipp.c
 +++ b/backend/ipp.c
