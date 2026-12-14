@@ -360,10 +360,9 @@
   services.auto-cpufreq.enable = true;
   powerManagement.powertop.enable = true;
 
-  powerManagement = {
-    enable = true;
-    cpuFreqGovernor = "performance";
-  };
+  # auto-cpufreq sets the CPU governor itself (by default performance on AC and
+  # powersave on battery), so no fixed powerManagement.cpuFreqGovernor fights it.
+  powerManagement.enable = true;
 
   programs.nix-ld.enable = true;
   programs.nix-ld.libraries = with pkgs; [
