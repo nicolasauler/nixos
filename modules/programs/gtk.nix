@@ -3,8 +3,6 @@
   config,
   ...
 }: let
-  gruvboxPlus = import ./gruvboxplus.nix {inherit pkgs;};
-in let
   cssContent = with config.colorScheme.palette; ''
     @define-color accent_color #${base0D};
     @define-color accent_bg_color mix(#${base0D}, #${base00},0.3);
@@ -86,10 +84,6 @@ in let
     @define-color dark_5 mix(#${base00},black,0.4);
   '';
 in {
-  home.file = {
-    ".local/share/icons/GruvboxPlus".source = "${gruvboxPlus}";
-  };
-
   gtk.enable = true;
 
   gtk.theme.package = pkgs.adw-gtk3;
@@ -97,8 +91,10 @@ in {
   # Preserve the GTK4 theme rather than adopting Home Manager's new null default.
   gtk.gtk4.theme = config.gtk.theme;
 
-  gtk.iconTheme.package = gruvboxPlus;
-  gtk.iconTheme.name = "GruvboxPlus";
+  # nixpkgs' package (6.7.0 at this lock), not the hand-fetched 6.1.1 zip, which
+  # ships a dangling symlink that nixpkgs' noBrokenSymlinks check now rejects.
+  gtk.iconTheme.package = pkgs.gruvbox-plus-icons;
+  gtk.iconTheme.name = "Gruvbox-Plus-Dark";
 
   xdg.configFile."gtk-4.0/gtk.css" = {
     text = cssContent;
