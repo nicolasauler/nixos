@@ -22,6 +22,8 @@
     ../../modules/services/kanata-ek68.nix
     ../../modules/programs/steam.nix
     ../../modules/system/baseline.nix
+    # every lookup over TLS to Quad9, containers' included
+    ../../modules/system/encrypted-dns.nix
   ];
 
   # certus-infra's observability stack (flake.nix imports it): off. Its Tempo
@@ -44,13 +46,13 @@
   # Enable networking
   networking.networkmanager.enable = true;
   # systemd-resolved gives Tailscale per-link split DNS: only *.ts.net goes to
-  # MagicDNS (100.100.100.100); everything else uses the DHCP resolver directly.
-  # Without it tailscaled becomes the sole resolver in resolv.conf and all DNS
-  # dies whenever it loses its upstream (link flap, resume, tailnet hiccup).
+  # MagicDNS (100.100.100.100). Without it tailscaled becomes the sole resolver
+  # in resolv.conf and all DNS dies whenever it loses its upstream (link flap,
+  # resume, tailnet hiccup).
   services.resolved.enable = true;
   # LLMNR answers name queries from anyone on the LAN; nothing here uses it.
+  # Everything else about desktop's DNS is modules/system/encrypted-dns.nix.
   services.resolved.settings.Resolve.LLMNR = false;
-  networking.networkmanager.dns = "systemd-resolved";
 
   # Set your time zone.
   time.timeZone = "America/Sao_Paulo";

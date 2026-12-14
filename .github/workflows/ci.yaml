@@ -65,13 +65,16 @@ jobs:
       # Pull + push our own cache. cachix-action registers a nix post-build-hook
       # and pushes every path this job BUILDS, which drives both settings below.
       #
-      #   SAFE TODAY, but by VALUE not by structure. This job builds exactly two
-      #   checks: `checks.fingerprint-pam` and `checks.printing-on-demand`. The
-      #   fingerprint node imports only ./modules/services/fingerprint.nix, and
-      #   its one user has no password at all. The printing nodes are that shape
-      #   again: only ./modules/services/printing.nix and a simulated printer that
-      #   takes jobs unauthenticated, no user password. Add a real credential to
-      #   either and this job starts publishing it, with no other signal.
+      #   SAFE TODAY, but by VALUE not by structure. This job builds exactly three
+      #   checks: `checks.fingerprint-pam`, `checks.printing-on-demand` and
+      #   `checks.encrypted-dns`. The fingerprint node imports only
+      #   ./modules/services/fingerprint.nix, and its one user has no password at
+      #   all. The printing nodes are that shape again: only
+      #   ./modules/services/printing.nix and a simulated printer that takes jobs
+      #   unauthenticated, no user password. The DNS nodes import only
+      #   ./modules/system/encrypted-dns.nix and have no users or secrets. Add a
+      #   real credential to any of them and this job starts publishing it, with no
+      #   other signal.
       #
       #   READ THIS BEFORE ADDING A BUILD HERE. Every host's closure carries
       #   unfree software that may not be redistributed, so any host toplevel
@@ -133,6 +136,7 @@ jobs:
           # or the paths arrive concatenated onto one unreadable line.
           nix eval --raw '.#checks.x86_64-linux.fingerprint-pam.drvPath'; echo
           nix eval --raw '.#checks.x86_64-linux.printing-on-demand.drvPath'; echo
+          nix eval --raw '.#checks.x86_64-linux.encrypted-dns.drvPath'; echo
 
       # Two commands, and the split is the structural guarantee that this check
       # actually RUNS rather than being substituted:
@@ -166,10 +170,10 @@ jobs:
           nix-store --query --references "$drv" | xargs -r nix-store --realise
           nix build -L --no-link --no-substitute "$drv^*"
 
-      # Same two-command form, same reason. Both public checks live in this one
+      # Same two-command form, same reason. All the public checks live in this one
       # job on purpose: the KVM guard above is a single gamble on a free runner,
-      # so splitting them into two jobs would roll that die twice for no gain and
-      # make a red badge the common case.
+      # so splitting them into several jobs would roll that die again for no gain
+      # and make a red badge the common case.
       #
       # How often it loses, measured rather than guessed (as of nixos-history#18,
       # 2026-09-01): 6 of the last 26 settled runs of this workflow ended red at
@@ -199,6 +203,16 @@ jobs:
         run: |
           set -euo pipefail
           drv=$(nix eval --raw '.#checks.x86_64-linux.printing-on-demand.drvPath')
+          nix-store --query --references "$drv" | xargs -r nix-store --realise
+          nix build -L --no-link --no-substitute "$drv^*"
+
+      # Same two-command form and the same guard: independent of the other checks,
+      # dependent only on the toolchain.
+      - name: checks.encrypted-dns
+        if: ${{ !cancelled() && steps.install-nix.conclusion == 'success' }}
+        run: |
+          set -euo pipefail
+          drv=$(nix eval --raw '.#checks.x86_64-linux.encrypted-dns.drvPath')
           nix-store --query --references "$drv" | xargs -r nix-store --realise
           nix build -L --no-link --no-substitute "$drv^*"
 

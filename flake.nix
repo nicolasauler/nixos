@@ -138,18 +138,19 @@
       # carries unfree software that may not be redistributed, and one push
       # publishes it permanently.
       #
-      # The drivers of `checks.fingerprint-pam` and `checks.printing-on-demand`
-      # are safe to push, but note WHY: they are safe by VALUE, not by structure —
-      # neither declares a credential. Add a real one to either and every push of
-      # that driver publishes it to a PUBLIC cache, permanently, with no other
-      # signal. Push `.driver`, never the check itself: a check's output is its
-      # verdict (README, "Binary cache").
+      # The drivers of `checks.fingerprint-pam`, `checks.printing-on-demand` and
+      # `checks.encrypted-dns` are safe to push, but note WHY: they are safe by
+      # VALUE, not by structure — none declares a credential. Add a real one to
+      # any and every push of that driver publishes it to a PUBLIC cache,
+      # permanently, with no other signal. Push `.driver`, never the check
+      # itself: a check's output is its verdict (README, "Binary cache").
     };
 
     # Adding a check here? Know this before you also wire it into CI or push it to
-    # the cache: `fingerprint-pam` and `printing-on-demand` are public and safe by
-    # VALUE, not by structure. The fingerprint node's only user has no password,
-    # and neither do the printing nodes', whose printer takes jobs unauthenticated.
+    # the cache: `fingerprint-pam`, `printing-on-demand` and `encrypted-dns` are
+    # public and safe by VALUE, not by structure. The fingerprint node's only user
+    # has no password, and neither do the printing nodes', whose printer takes
+    # jobs unauthenticated; the DNS node has no users or secrets at all.
     # Keep them that way. The pushing side of this is enforced in
     # .github/workflows/ci.yaml and explained next to the devShell's push
     # instructions above.
@@ -162,6 +163,11 @@
       # Same shape: imports ./modules/services/printing.nix, and its printer is
       # CUPS's own IPP Everywhere simulator on a second node.
       printing-on-demand = import ./tests/printing-on-demand.nix {
+        inherit pkgs;
+      };
+      # Same shape: imports ./modules/system/encrypted-dns.nix, and its
+      # containers run a busybox image built here, so no registry is needed.
+      encrypted-dns = import ./tests/encrypted-dns.nix {
         inherit pkgs;
       };
     };

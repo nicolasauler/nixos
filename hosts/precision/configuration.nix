@@ -35,6 +35,12 @@
 
   # Enable networking
   networking.networkmanager.enable = true;
+  # Wi-Fi uses a made-up MAC address per network name (SSID), the same one on
+  # every visit, which makes the laptop harder to recognise across networks. A
+  # network that binds something to the real address (a router reservation, an
+  # office allowlist) sees a new device once; to exempt one network:
+  #   nmcli connection modify "<name>" 802-11-wireless.cloned-mac-address permanent
+  networking.networkmanager.wifi.macAddress = "stable-ssid";
   # systemd-resolved gives Tailscale per-link split DNS: only *.ts.net goes to
   # MagicDNS (100.100.100.100); everything else uses the DHCP resolver directly.
   # Without it tailscaled becomes the sole resolver in resolv.conf and all DNS

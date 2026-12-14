@@ -500,11 +500,11 @@
     },
     "nixos-private": {
       "locked": {
-        "lastModified": 1797217456,
-        "narHash": "sha256-IKBBUgg3Mu6O7KYS6Vs50GpYRRi15z+EuFFXWrxlWiQ=",
+        "lastModified": 1797256900,
+        "narHash": "sha256-fTL626ESlHw2+MnpahrmKx1yDTORJzO2+K4Pxv0YwtI=",
         "ref": "refs/heads/main",
-        "rev": "bf3fb76f4011d562d43c6bedcaace1fed278facb",
-        "revCount": 8,
+        "rev": "be48d31691cadad323f5c0c8cbfaf57dfa33c5a7",
+        "revCount": 10,
         "type": "git",
         "url": "ssh://git@github.com/nicolasauler/nixos-private.git"
       },
