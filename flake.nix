@@ -114,9 +114,13 @@
       # `access-tokens = github.com=…` for the private inputs would be published.
       # Note also that these are assignments, not appends: entering this
       # shell REPLACES an inherited NIX_CONFIG rather than extending it.
+      #
+      # Only the substituter: the cache's signing key is trusted by precision's
+      # and desktop's own nix.settings, which also list it as a trusted
+      # substituter. nic is not a Nix trusted user there, so the daemon ignores a
+      # key a client supplies and warns about it on every `nix` command run here.
       NIX_CONFIG = ''
         extra-substituters = https://nicnixos.cachix.org
-        extra-trusted-public-keys = nicnixos.cachix.org-1:360nRdjlB+ydcwCGF3V17ojXcvyWqz/SJ3hTarX6Pqs=
       '';
 
       # PUSHING, and the warning belongs HERE rather than only in ci.yaml, because
