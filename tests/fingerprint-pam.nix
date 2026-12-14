@@ -173,8 +173,9 @@ in
           # stdin is /dev/null: pam_unix's prompt gets no answer and fails at once.
           # A pam_fprintd in the stack would first wait for a finger, and a broken
           # stack would fail without prompting, so both the prompt and the failure
-          # must show, and pamtester must exit 1 rather than time out.
-          out = off.succeed("timeout 10 pamtester polkit-1 ${user} authenticate </dev/null 2>&1; echo exit=$?")
+          # must show, and pamtester must exit 1 rather than time out. `||`, not
+          # `;`: the driver runs commands under errexit.
+          out = off.succeed("timeout 10 pamtester polkit-1 ${user} authenticate </dev/null 2>&1 || echo exit=$?")
           assert "Password:" in out and "Authentication failure" in out, out
           assert out.strip().endswith("exit=1"), out
     '';
