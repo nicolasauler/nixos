@@ -28,8 +28,8 @@
   # on (ssh-agent, password managers) is unreadable after a power-off. Named by
   # PARTUUID because the encryption rewrites the swap signature, and so its UUID,
   # at every boot. Nothing here hibernates, which this rules out. What the old
-  # plaintext swap held stays on the partition until overwritten: README,
-  # "Security baseline", has the one-time wipe.
+  # plaintext swap held stays on the partition until encrypted swap overwrites
+  # it (README, "Security baseline").
   swapDevices =
     [ { device = "/dev/disk/by-partuuid/528e1e72-aae8-4bc5-abea-199bf58318f5";
         randomEncryption.enable = true;

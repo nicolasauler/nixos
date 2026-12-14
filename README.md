@@ -387,8 +387,10 @@ TCP; the fingerprint reader is off (`local.fingerprint.enable`); and printer
 discovery is off, see below.
 
 `modules/system/baseline.nix` adds, on both: no kernel-command-line editor at the
-boot menu, and boot counting (a new generation that fails to boot three times is
-skipped for the previous one); time from chrony over NTS (authenticated NTP);
+boot menu, and boot counting (a new generation that doesn't get through early
+boot, to `basic.target`, three times is skipped for the newest entry that still
+has tries left or once booted; a session that fails later isn't caught); time
+from chrony over NTS (authenticated NTP);
 fwupd, which installs nothing by itself (`fwupdmgr update` asks for an update,
 `fwupdmgr security` reports); KSPP sysctls NixOS doesn't set (no ICMP redirects
 on any interface, no unprivileged line-discipline autoloading, stricter FIFO and
@@ -401,12 +403,8 @@ as precision's.
 Neither root filesystem is encrypted yet. precision's swap is, with a new key at
 each boot. Switch to it with `nh os boot` and a reboot, not `nh os switch`: a
 live switch has to turn the old swap off first, and carries on if that fails.
-What the old plaintext swap held stays on the partition until it is
-overwritten. To overwrite it once, after that reboot: `swapon --show` names the
-`/dev/mapper/…` device; `sudo swapoff -a`, then
-`sudo dd if=/dev/zero of=/dev/mapper/<that name> bs=16M status=progress` (it
-writes ciphertext over the whole 68 GiB and ends with "No space left on
-device"), then reboot.
+What the old plaintext swap held stays on the partition until encrypted swap
+overwrites it; protecting data at rest is the disk-encryption project's job.
 
 ## Printing on precision
 

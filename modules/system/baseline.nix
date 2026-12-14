@@ -8,9 +8,11 @@ _: {
   boot.loader.systemd-boot.editor = false;
 
   # Automatic boot assessment: a new generation gets three tries to reach
-  # boot-complete.target (basic.target, here); after three failed boots the menu
-  # skips it for the previous one. A boot that gets that far is kept, even with
-  # failed units, so this catches kernel and initrd breakage, not a bad session.
+  # boot-complete.target, which nothing here delays past basic.target; after
+  # three boots that don't, the menu skips it for the newest entry that still has
+  # tries left or once booted. A boot that gets that far counts as good, even
+  # with failed units, so this catches kernel and initrd breakage, not a session
+  # that fails later.
   boot.loader.systemd-boot.bootCounting.enable = true;
 
   # sudo-rs: a memory-safe sudo, Ubuntu's default since 25.10. nh and
