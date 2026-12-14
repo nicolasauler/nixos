@@ -400,9 +400,9 @@ automatic selection. Both parts match the ALSA card name, not a port-specific pa
 transient node ID. Profiles, channels, sample rates, volume, mute, clock-driver priority
 and precision's existing Bluetooth policy are unchanged.
 
-The hook is checked against WirePlumber 0.5.19. An unreviewed version fails evaluation
-until its default-node events and component dependencies have been checked and the
-guard updated.
+The hook is checked against WirePlumber 0.5.19 and 0.5.20. An unreviewed version fails
+evaluation until its default-node events and component dependencies have been checked
+and the guard updated.
 
 The policy takes effect after the host's normal reviewed rebuild and a WirePlumber
 restart (for example, a reboot). Logging out alone may leave the user service running.
