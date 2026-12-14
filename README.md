@@ -400,12 +400,15 @@ connections through it. Docker already filtered its containers' traffic, but
 transit between the LAN and the tailnet went unfiltered. Its ESP is owner-only,
 as precision's.
 
-desktop sends every DNS lookup over TLS to Quad9; NetworkManager no longer hands
-resolved the router's server. Names only the LAN knows, like the router's own,
-don't resolve there; Tailscale's still do. precision keeps the network's DNS,
-because hotel and airport logins need it. Instead, each Wi-Fi network sees its
-own made-up, stable MAC address for precision, so networks can't tell they see
-the same laptop. To give one network the real address:
+desktop sends every DNS lookup over TLS to Quad9, its containers' included
+(`modules/system/encrypted-dns.nix`; `tests/encrypted-dns.nix` shows the
+containers' path). NetworkManager no longer hands resolved the router's server,
+and mDNS is off. Names only the LAN knows, like the router's own, don't resolve
+there, and a network that blocks TCP 853 has no DNS at all; Tailscale's names
+still resolve. precision keeps the network's DNS, because hotel and airport
+logins need it. Its Wi-Fi instead uses a made-up MAC address per network name
+(SSID), the same one on every visit, which makes the laptop harder to recognise
+across networks. To give one network the real address:
 `nmcli connection modify "<name>" 802-11-wireless.cloned-mac-address permanent`.
 
 Neither root filesystem is encrypted yet. Both machines' swap is, with a new key

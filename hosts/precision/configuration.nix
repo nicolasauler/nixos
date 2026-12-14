@@ -35,10 +35,10 @@
 
   # Enable networking
   networking.networkmanager.enable = true;
-  # Each Wi-Fi network sees its own made-up MAC address, the same one on every
-  # visit, so networks can't tell they see the same laptop. A network that
-  # binds something to the real address (a router reservation, an office
-  # allowlist) sees a new device once; to exempt one network:
+  # Wi-Fi uses a made-up MAC address per network name (SSID), the same one on
+  # every visit, which makes the laptop harder to recognise across networks. A
+  # network that binds something to the real address (a router reservation, an
+  # office allowlist) sees a new device once; to exempt one network:
   #   nmcli connection modify "<name>" 802-11-wireless.cloned-mac-address permanent
   networking.networkmanager.wifi.macAddress = "stable-ssid";
   # systemd-resolved gives Tailscale per-link split DNS: only *.ts.net goes to
