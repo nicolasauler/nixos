@@ -25,7 +25,9 @@
   fileSystems."/boot" = {
     device = "/dev/disk/by-uuid/4AF8-7DA9";
     fsType = "vfat";
-    options = ["fmask=0022" "dmask=0022"];
+    # owner-only, as on precision: bootctl calls a readable random seed "a
+    # security hole"
+    options = ["fmask=0077" "dmask=0077"];
   };
 
   swapDevices = [

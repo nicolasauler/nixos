@@ -339,13 +339,15 @@ Then reboot each machine. A switch changes account groups for new logins only,
 keeps the device nodes udev created under the old ZSA rule until they are
 re-enumerated, and leaves open file descriptors open; a reboot clears all three.
 
-Both keys are in the host configs here. The tailnet addresses, precision's tailnet
-name and its host key are in `nixos-private`. If a machine gets a new key, update
-the authorized key in the other one's config and its entry in
+Both keys are in the host configs here. The tailnet addresses, the tailnet names
+and both host-key pins are in `nixos-private`: desktop pins precision's ed25519 key
+and its post-quantum ML-DSA-44+Ed25519 key (OpenSSH 10.6 offers it by default),
+and precision pins desktop's ed25519 key. If a machine gets a new key, update the
+authorized key in the other one's config and its entry in
 `modules/programs/git/git.nix` for signature verification. If either machine re-registers with
 Tailscale and gets new addresses (`tailscale status`), or the tailnet is renamed,
 update `nixos-private`: both hosts' `AllowUsers` and firewall rules, and the
-`hostNames` of desktop's pin for precision.
+`hostNames` of both pins.
 
 ## Git signing and editor
 
@@ -362,7 +364,10 @@ the last stage anywhere in the file. `]c` and `[c` still move between hunks.
 
 ## Security baseline
 
-On both machines, code running as nic is not root without sudo's password:
+On both machines, code running as nic is not root without sudo's password, and
+sudo is sudo-rs, which only wheel may execute (`modules/system/baseline.nix`). It
+keeps sudo's 5-minute password cache; its prompt shows asterisks, and `su` is
+sudo-rs's `su` too.
 
 - nic is not a Nix trusted user. The repo's cache (`nicnixos`) is a trusted
   substituter instead, so the devShell's cache keeps working. Copying unsigned,
@@ -376,11 +381,30 @@ On both machines, code running as nic is not root without sudo's password:
 
 Also on both: LLMNR is off, and ZSA keyboards get flashing and live-training
 access for the seat's user only (`modules/services/zsa-udev.nix`) instead of
-nixpkgs' world-writable rule. On precision, PostgreSQL listens on localhost only,
-with `peer` logins on its socket and passwords over TCP; the fingerprint reader is
-off (`local.fingerprint.enable`); and printer discovery is off, see below.
+nixpkgs' world-writable rule. On precision, PostgreSQL (major version 18, pinned)
+listens on localhost only, with `peer` logins on its socket and passwords over
+TCP; the fingerprint reader is off (`local.fingerprint.enable`); and printer
+discovery is off, see below.
 
-Neither disk is encrypted yet.
+`modules/system/baseline.nix` adds, on both: no kernel-command-line editor at the
+boot menu, and boot counting (a new generation that doesn't get through early
+boot, to `basic.target`, three times is skipped for the newest entry that still
+has tries left or once booted; a session that fails later isn't caught); time
+from chrony over NTS (authenticated NTP);
+fwupd, which installs nothing by itself (`fwupdmgr update` asks for an update,
+`fwupdmgr security` reports); KSPP sysctls NixOS doesn't set (no ICMP redirects
+on any interface, no unprivileged line-discipline autoloading, stricter FIFO and
+file protections in sticky directories); and no kexec or hibernation. desktop's
+firewall also filters forwarded traffic: only its container bridges may open new
+connections through it. Docker already filtered its containers' traffic, but
+transit between the LAN and the tailnet went unfiltered. Its ESP is owner-only,
+as precision's.
+
+Neither root filesystem is encrypted yet. precision's swap is, with a new key at
+each boot. Switch to it with `nh os boot` and a reboot, not `nh os switch`: a
+live switch has to turn the old swap off first, and carries on if that fails.
+What the old plaintext swap held stays on the partition until encrypted swap
+overwrites it; protecting data at rest is the disk-encryption project's job.
 
 ## Printing on precision
 

@@ -19,6 +19,7 @@
     ../../modules/services/printing.nix
     ../../modules/services/audiobox-defaults.nix
     ../../modules/services/postgresql.nix
+    ../../modules/system/baseline.nix
   ];
 
   # Bootloader.
@@ -261,6 +262,9 @@
     enable = true;
     xwayland.enable = true;
     package = inputs.hyprland.packages."${pkgs.stdenv.hostPlatform.system}".hyprland;
+    # The flake's portal with the flake's Hyprland: Hyprland's wiki says to keep
+    # the two in sync, and 0.57's workspace sharing is split between them.
+    portalPackage = inputs.hyprland.packages."${pkgs.stdenv.hostPlatform.system}".xdg-desktop-portal-hyprland;
   };
 
   # hyprlock cannot authenticate without its pam service (HM only installs the binary)
@@ -399,14 +403,15 @@
       nerd-fonts.inconsolata
       nerd-fonts.inconsolata-go
       nerd-fonts.fira-code
+      noto-fonts-color-emoji
     ];
 
     fontconfig = {
       defaultFonts = {
-        serif = ["InconslataGo Nerd Font"];
-        sansSerif = ["InconslataGo Nerd Font"];
-        monospace = ["InconslataGo Nerd Font Mono"];
-        emoji = ["InconslataGo Nerd Font"];
+        serif = ["InconsolataGo Nerd Font"];
+        sansSerif = ["InconsolataGo Nerd Font"];
+        monospace = ["InconsolataGo Nerd Font Mono"];
+        emoji = ["Noto Color Emoji"];
       };
     };
 
