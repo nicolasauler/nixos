@@ -159,6 +159,10 @@
     bat
     dust
     firefox
+    # Secure Boot keys are made with it (`sbctl create-keys`) on the encrypted
+    # system, before lanzaboote is switched on; the private repo's encryption plan
+    # has the order.
+    sbctl
     fzf
     grim
     htop
