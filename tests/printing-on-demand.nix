@@ -19,6 +19,13 @@
 # but not their .local names. It serves ipps with a self-signed certificate, as
 # real printers do, and CUPS takes that over plain ipp.
 #
+# Each job goes through a command (-c) that waits while a hold file exists, so the
+# test decides how long a job keeps the printer busy (without one, ippeveprinter
+# finishes a job after a random 5-15 s). The last subtest holds job 2 there, so
+# the printer turns the next job away as busy: CUPS 2.4.20's ipp backend then gave
+# up after 10 s and reported that job printed, which
+# modules/services/cups-ipp-backend-retry.patch undoes.
+#
 # The control node is the same module with its three on-demand settings back at
 # their nixpkgs defaults. It is what makes "cupsd exited" mean something: without
 # it, the exit could just as well be a crash, a unit timeout, or CUPS always
@@ -59,6 +66,10 @@
   queue = "No_Quarter_Test";
   port = 8631;
   spool = "/var/lib/ippeveprinter";
+  hold = "/run/hold-jobs";
+  holdJobs = pkgs.writeShellScript "hold-jobs" ''
+    while [ -e ${hold} ]; do sleep 0.2; done
+  '';
   page = pkgs.runCommand "test-page.pdf" {nativeBuildInputs = [pkgs.ghostscript];} ''
     gs -q -dNOPAUSE -dBATCH -sDEVICE=pdfwrite -sOutputFile=$out \
       -c '/Helvetica findfont 24 scalefont setfont 72 720 moveto (No Quarter) show showpage'
@@ -136,7 +147,7 @@ in
           serviceConfig = {
             # -K: somewhere writable for the self-signed certificate it serves
             # ipps with, which CUPS prefers when a printer offers both
-            ExecStart = "${pkgs.cups}/bin/ippeveprinter -v -p ${toString port} -d ${spool} -k -K ${spool}/ssl '${service}'";
+            ExecStart = "${pkgs.cups}/bin/ippeveprinter -v -p ${toString port} -d ${spool} -k -K ${spool}/ssl -c ${holdJobs} '${service}'";
             StateDirectory = ["ippeveprinter" "ippeveprinter/ssl"];
             # ippeveprinter can abort right at startup, on an assertion in
             # libavahi-client's D-Bus glue (dbus-watch-glue.c:91, request_dispatch;
@@ -160,6 +171,12 @@ in
 
       def running(m):
           return m.execute("systemctl is-active --quiet cups.service")[0] == 0
+
+
+      def received(n):
+          # job n's document, kept by -k; its hold command's output, an empty
+          # n-*.prn, sits next to it
+          return f"find ${spool} -maxdepth 1 -type f -name '{n}-*' ! -name '*.prn' ! -empty | grep -q ."
 
 
       with subtest("from boot, cupsd is not running: only its socket and Avahi are"):
@@ -200,7 +217,7 @@ in
           laptop.succeed("runuser -u ${user} -- lp -d ${queue} ${page}")
           # job 1's document, in whichever format CUPS picked from the printer's
           # list (it rasterises to image/urf here), then the laptop's side of it
-          printer.wait_until_succeeds("test -s ${spool}/1-*", timeout=timedelta(seconds=120))
+          printer.wait_until_succeeds(received(1), timeout=timedelta(seconds=120))
           laptop.wait_until_succeeds("lpstat -W completed -o ${queue} | grep -q '^${queue}-1 '", timeout=timedelta(seconds=120))
           completed = time.monotonic()
 
@@ -214,11 +231,13 @@ in
           stock.fail("journalctl -u cups.service | grep -q 'will restart on demand'")
 
       with subtest("the next print starts cupsd again, and prints"):
+          # job 2 keeps the printer busy until the last subtest lets it go
+          printer.succeed("touch ${hold}")
           laptop.succeed("systemctl is-active cups.socket")
           laptop.succeed("runuser -u ${user} -- lp -d ${queue} ${page}")
           laptop.wait_for_unit("cups.service")
           # the printer numbers its own jobs, so the second document is 2-*
-          printer.wait_until_succeeds("test -s ${spool}/2-*", timeout=timedelta(seconds=120))
+          printer.wait_until_succeeds(received(2), timeout=timedelta(seconds=120))
 
       with subtest("with discovery off, nothing on the laptop speaks mDNS"):
           quiet.fail("systemctl cat avahi-daemon.service")
@@ -232,6 +251,13 @@ in
           # header 'printer'"), and .local names need the mDNS this node lacks.
           quiet.succeed("lpadmin -p direct -E -v ipp://${nodes.printer.networking.primaryIPAddress}:${toString port}/ipp/print -m everywhere")
           quiet.succeed("runuser -u ${user} -- lp -d direct ${page}")
-          printer.wait_until_succeeds("test -s ${spool}/3-*", timeout=timedelta(seconds=120))
+          # The printer, still busy with job 2, turns this job away; the backend
+          # tries again 10 s later instead of reporting it printed.
+          busy = "journalctl -u cups.service -o cat | grep -c '^\\[Job 1\\] The printer is in use'"
+          quiet.wait_until_succeeds(f"test $({busy}) -ge 2", timeout=timedelta(seconds=60))
+          quiet.fail("lpstat -W completed -o direct | grep -q '^direct-1 '")
+          printer.succeed("rm ${hold}")
+          printer.wait_until_succeeds(received(3), timeout=timedelta(seconds=120))
+          quiet.wait_until_succeeds("lpstat -W completed -o direct | grep -q '^direct-1 '", timeout=timedelta(seconds=120))
     '';
   }

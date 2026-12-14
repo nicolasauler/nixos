@@ -106,15 +106,17 @@ Changing or switching this Nix configuration does not flash the keyboard.
 All three desktop hosts share `modules/programs/waybar/waybar.nix` and its
 Gruvbox stylesheet; laptop homes append the battery module.
 
-The package is nixpkgs' Waybar 0.15.0 built from
-[`nicolasauler/Waybar` `hyprland-ipc-reconnect`](https://github.com/nicolasauler/Waybar/tree/hyprland-ipc-reconnect).
-Hyprland drops an event-socket client once 64 events queue up behind it; while
-busy terminals animate their titles, a stall of about three seconds is enough.
-Stock Waybar never reconnected, so workspaces and the window title froze until
-a restart (a reload kept the dead connection). The fork reconnects and refreshes
-them, keeps the workspaces shown when Hyprland doesn't answer a refresh, and
-stops a destroyed workspace from coming back when its creation was still
-queued. It is built locally; drop the override once upstream Waybar reconnects.
+The package is nixpkgs' Waybar. Hyprland drops an event-socket client once 64
+events queue up behind it; while busy terminals animate their titles, a stall
+of about three seconds is enough. Before 0.16.0, Waybar never reconnected, so
+workspaces and the window title froze until a restart, and this repo built a
+fork that did
+([`nicolasauler/Waybar` `hyprland-ipc-reconnect`](https://github.com/nicolasauler/Waybar/tree/hyprland-ipc-reconnect)).
+Waybar 0.16.0 reconnects on its own, so the bar runs it stock. Two
+hyprland/workspaces fixes from that fork are not upstream yet: keeping the
+workspaces shown when Hyprland doesn't answer a refresh, and stopping a
+destroyed workspace from coming back while its creation is still queued
+(Alexays/Waybar#5408).
 
 Workspaces and the focused window's title sit on the left. Everything else is
 right-aligned on one line: the hardware block (CPU, per-CPU strip, RAM, disk,
@@ -400,9 +402,9 @@ automatic selection. Both parts match the ALSA card name, not a port-specific pa
 transient node ID. Profiles, channels, sample rates, volume, mute, clock-driver priority
 and precision's existing Bluetooth policy are unchanged.
 
-The hook is checked against WirePlumber 0.5.19. An unreviewed version fails evaluation
-until its default-node events and component dependencies have been checked and the
-guard updated.
+The hook is checked against WirePlumber 0.5.19 and 0.5.20. An unreviewed version fails
+evaluation until its default-node events and component dependencies have been checked
+and the guard updated.
 
 The policy takes effect after the host's normal reviewed rebuild and a WirePlumber
 restart (for example, a reboot). Logging out alone may leave the user service running.
