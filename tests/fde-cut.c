@@ -58,6 +58,18 @@ ssize_t read(int fd, void *buf, size_t count) {
     return original(fd, buf, count);
 }
 
+int fsync(int fd) {
+    int (*original)(int) = dlsym(RTLD_NEXT, "fsync");
+    const char *cut = getenv("CUT");
+    if (cut && strcmp(cut, "swap-flush") == 0 &&
+        strcmp(program_invocation_short_name, "sync") == 0 && target(fd, "/dev/vdb3")) {
+        dprintf(STDERR_FILENO, "injected swap flush EIO\n");
+        errno = EIO;
+        return -1;
+    }
+    return original(fd);
+}
+
 static void freeze(off_t offset, size_t count) {
     int marker = open("/run/cut", O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (marker < 0)

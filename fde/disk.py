@@ -548,6 +548,9 @@ def encrypt(args, devices, work):
         check_swap(swap, args.swap_partuuid)
         run('blkdiscard', '--zeroout', swap)
         run(*zero)
+    # Readback can see volatile drive cache, even on a retry after zeroout.
+    # Flush the block device itself, not the filesystem containing its node.
+    run('sync', swap)
     step('Done. Root encrypted and checked; old swap zeroed.')
 
 

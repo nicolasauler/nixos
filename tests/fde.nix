@@ -96,7 +96,8 @@
 
 
           def populate():
-              machine.succeed(f"mkfs.ext4 -F -b 4096 -U {fs_id} /dev/vdb2", "mount /dev/vdb2 /mnt",
+              # After a power-cut case udev can still cache the previous LUKS type.
+              machine.succeed(f"mkfs.ext4 -F -b 4096 -U {fs_id} /dev/vdb2", "mount -t ext4 /dev/vdb2 /mnt",
                               "mkdir -p /mnt/data /mnt/boot /mnt/etc /mnt/nix/store /mnt/nix/var/nix/profiles",
                               "touch /mnt/etc/NIXOS", "echo original > /mnt/data/message",
                               "dd if=/dev/urandom of=/mnt/data/random bs=1M count=288",
@@ -320,6 +321,18 @@
 
         ''
         + lib.optionalString (scenario == "encrypt") ''
+          with subtest("A failed swap flush must be retried even when zeroout already succeeded"):
+              machine.succeed("printf X | dd of=/dev/vdb3 bs=1 conv=notrunc,fsync")
+              fault = convert.replace("| ", "| env LD_PRELOAD=${cut} CUT=swap-flush ", 1) + " 2>&1"
+              first = machine.fail(fault)
+              assert "blkdiscard --zeroout /dev/vdb3" in first, first
+              assert "injected swap flush EIO" in first and "Done." not in first, first
+              machine.succeed("cmp -n 32M /dev/vdb3 /dev/zero")
+              second = machine.fail(fault)
+              assert "injected swap flush EIO" in second and "Done." not in second and "blkdiscard" not in second, second
+              done = machine.succeed(convert)
+              assert "Done." in done and "blkdiscard" not in done, done
+
           with subtest("Ctrl+C after activation and again during cleanup leaves no mapping and preserves swap"):
               machine.succeed("dd if=/dev/urandom of=/dev/vdb3 bs=1M count=1 conv=fsync")
               before = machine.succeed("sha256sum /dev/vdb3")
