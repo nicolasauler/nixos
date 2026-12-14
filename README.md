@@ -78,8 +78,10 @@ hypridle and cliphist on desktop and precision, talkd and the foot pedal on
 precision). Shutdown hooks stop the target on normal exit. There is no display
 manager and no UWSM.
 
-`nix build .#checks.x86_64-linux.hyprland-session` boots a VM that logs in on
-tty1 and checks all of the above; see "Checks".
+`nix build .#checks.x86_64-linux.hyprland-session` boots a VM that checks the tty1
+start, the recovery from a late environment import, the shutdown, and that tty2
+stays a shell; it doesn't crash Hyprland or exercise the locked restart. See
+"Checks".
 
 ## Keyboard troubleshooting
 
