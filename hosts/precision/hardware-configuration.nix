@@ -13,8 +13,23 @@
   boot.kernelModules = [ "kvm-intel" ];
   boot.extraModulePackages = [ ];
 
+  # Root is LUKS2, encrypted in place with fde-encrypt (fde/, README "Disk
+  # encryption tooling"). The initrd opens it by the partition's PARTUUID, which
+  # the encryption doesn't change; the ext4 inside keeps its UUID too. Root mounts
+  # only from the mapping, so a boot that can't decrypt stops instead of finding a
+  # plaintext filesystem with the same UUID.
+  boot.initrd.luks.devices.root =
+    { device = "/dev/disk/by-partuuid/28407dda-619e-4aa0-9a0b-388725f551b8";
+      # TRIM, for the SSD's speed and wear. It shows which areas are in use, not
+      # what they hold.
+      allowDiscards = true;
+      # Unlock with the TPM2 + PIN token once it is enrolled (after Secure Boot);
+      # until then, and whenever the TPM refuses, the passphrase.
+      crypttabExtraOpts = [ "tpm2-device=auto" ];
+    };
+
   fileSystems."/" =
-    { device = "/dev/disk/by-uuid/06da8b1e-1b74-4799-ad55-24490428df54";
+    { device = "/dev/mapper/root";
       fsType = "ext4";
     };
 
