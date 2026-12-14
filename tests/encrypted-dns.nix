@@ -70,6 +70,14 @@ in
       with subtest("a BuildKit build step resolves through resolved"):
           machine.succeed("DOCKER_BUILDKIT=1 docker build --progress=plain -t probe-build ${buildContext}")
 
+      with subtest("stopping or restarting the address unit keeps a running container's DNS"):
+          machine.succeed("docker run -d --name keep ${image} sleep 3600")
+          for action in ("stop", "restart"):
+              machine.succeed(f"systemctl {action} container-dns-address.service")
+              machine.succeed("ip -4 address show dev lo | grep -q 'inet 10.53.0.53/32'")
+              resolves(machine, "docker exec keep nslookup probe.test")
+          machine.succeed("docker rm -f keep")
+
       with subtest("rootful Podman, default and named networks, resolves through resolved"):
           machine.succeed("podman load < ${probe}")
           conf = machine.succeed("podman run --rm ${image} cat /etc/resolv.conf")

@@ -35,19 +35,21 @@ in {
   };
   # Early, like NixOS's firewall: before networking, so the address is there
   # before any container starts. resolved needs no ordering against it: its
-  # extra listener binds with IP_FREEBIND.
+  # extra listener binds with IP_FREEBIND. There is no ExecStop on purpose: a
+  # switch that restarts this unit, or stopping it, must not take the address
+  # away while containers run, or their next lookup would leave by the default
+  # route in plain text. It goes with the reboot, and `ip address replace` makes
+  # a second start harmless.
   systemd.services.container-dns-address = {
     description = "Loopback address for containers' DNS (${containerResolver})";
     unitConfig.DefaultDependencies = false;
     wantedBy = ["sysinit.target"];
     wants = ["network-pre.target"];
-    before = ["network-pre.target" "shutdown.target"];
-    conflicts = ["shutdown.target"];
+    before = ["network-pre.target"];
     serviceConfig = {
       Type = "oneshot";
       RemainAfterExit = true;
       ExecStart = "${pkgs.iproute2}/bin/ip address replace ${containerResolver}/32 dev lo";
-      ExecStop = "-${pkgs.iproute2}/bin/ip address del ${containerResolver}/32 dev lo";
     };
   };
 
