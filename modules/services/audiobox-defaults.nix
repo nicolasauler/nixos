@@ -12,12 +12,12 @@ in {
     builtins.readFile ./audiobox-defaults.lua;
   services.pipewire.wireplumber.configPackages = [
     (
-      if builtins.elem wireplumberVersion ["0.5.19" "0.5.20"]
+      if builtins.elem wireplumberVersion ["0.5.19" "0.5.20" "0.5.21"]
       then
         pkgs.writeTextDir "share/wireplumber/wireplumber.conf.d/52-audiobox-configured-defaults.conf"
         (builtins.replaceStrings ["@cardName@"] [(builtins.toJSON cardName)]
           (builtins.readFile ./audiobox-defaults.conf))
-      else throw "wireplumber ${wireplumberVersion}: review modules/services/audiobox-defaults.lua and audiobox-defaults.conf against its default-node hooks, then update the version guard (tested: 0.5.19, 0.5.20)"
+      else throw "wireplumber ${wireplumberVersion}: review modules/services/audiobox-defaults.lua and audiobox-defaults.conf against its default-node hooks, then update the version guard (checked: 0.5.19, 0.5.20, 0.5.21)"
     )
   ];
   services.pipewire.wireplumber.extraConfig."51-audiobox-defaults" = {

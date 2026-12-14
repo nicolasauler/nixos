@@ -397,6 +397,14 @@ nh os test -H precision-printing
 (`lpadmin -p NAME -E -v ipp://ADDRESS/ipp/print -m everywhere`) prints without
 discovery.
 
+The printing service uses CUPS 2.4.21 (the December 2026 security release) even
+while nixpkgs has 2.4.20; this changes its daemon, backends and CLI, not every
+application linked to libcups. The release includes the temporary-queue URI
+fix (#1751). Its IPP backend still needs the local retry patch: without it a
+busy printer can make CUPS report an unprinted job as completed. The VM check
+holds a printer busy and verifies retry and eventual delivery. An unreviewed
+CUPS version refuses evaluation; nixpkgs 2.4.21 retains just the retry patch.
+
 ## AudioBox USB 96 defaults
 
 `desktop` and `precision` select the AudioBox USB 96 as the explicit playback and
@@ -416,9 +424,11 @@ automatic selection. Both parts match the ALSA card name, not a port-specific pa
 transient node ID. Profiles, channels, sample rates, volume, mute, clock-driver priority
 and precision's existing Bluetooth policy are unchanged.
 
-The hook is checked against WirePlumber 0.5.19 and 0.5.20. An unreviewed version fails
-evaluation until its default-node events and component dependencies have been checked
-and the guard updated.
+The hook is checked against WirePlumber 0.5.19, 0.5.20 and 0.5.21. The only
+0.5.21 code change reverts PCI sound-card description renaming; the AudioBox
+matches `api.alsa.card.name`, not that description. Default-node hooks and
+component dependencies are unchanged. An unreviewed version fails evaluation
+until those contracts have been checked and the guard updated.
 
 The policy takes effect after the host's normal reviewed rebuild and a WirePlumber
 restart (for example, a reboot). Logging out alone may leave the user service running.
@@ -431,10 +441,11 @@ headset mode, where one Bluetooth voice link carries both the mic and the call
 audio. PipeWire 1.6.9 breaks that mode for the rest of the session: once the
 AirPods go back to music mode while audio is still playing into them (you switch
 mics mid-call, or an app closes the mic), every later switch to headset mode comes
-up with a silent mic and dead call audio. PipeWire 1.6.11 has the two upstream
-fixes (pipewire!2997 and !3004), which precision used to patch into 1.6.9.
-Evaluation fails on any other PipeWire version until someone checks that it has
-them and checks bluez-loopback-mute.lua (below) against it.
+up with a silent mic and dead call audio. PipeWire 1.6.11 and 1.6.12 have the two
+upstream fixes (pipewire!2997 and !3004), which precision used to patch into 1.6.9.
+Their bluez5 plugin and device/node parameter caches are identical. Evaluation
+fails on any other PipeWire version until someone checks that it has the fixes
+and checks bluez-loopback-mute.lua (below) against it.
 
 The AirPods' mic mute is the one the bar's MIC indicator, pavucontrol and F13/F14
 show and change. Stock WirePlumber 0.5.18 could hide a mute where none of them
@@ -447,15 +458,16 @@ switches, and remembers the last one you set across reconnects (state in
 headset input is muted before an app can hear it. Gaps that remain: a mute or
 unmute sent in the very instant WirePlumber restores the routes at a headset
 switch, or one bluez5 rejects during a codec switch, can be lost (the tools then
-show what the mic does), and PipeWire (1.6.9 and 1.6.11 alike) can hand other
+show what the mic does), and PipeWire (1.6.9, 1.6.11 and 1.6.12 alike) can hand other
 programs the previous mute after a change (a cache race the script reads around;
 other programs can't). The script logs a warning when
 it mutes a headset input that came up live or moves a mute set on the loopback
 itself (`journalctl --user -u wireplumber -g bluez-loopback-mute`); its other
 corrections, such as keeping your mute over the one WirePlumber stored, show
 once you run `wpctl set-log-level "2,s-bluez-loopback-mute:I"`.
-Evaluation fails on any other WirePlumber version until someone checks the
-script against it.
+The script is checked against WirePlumber 0.5.18 through 0.5.21; 0.5.21 leaves
+the route-restore hooks, select-routes data and Bluetooth device creation
+unchanged. Evaluation fails on any other version until someone checks it.
 
 WirePlumber keeps its Bluetooth monitor for as long as it runs (its seat
 monitoring is off on precision). Since the NVIDIA driver, the kernel switches
@@ -475,6 +487,14 @@ Firefox has listed two inputs both called "AirPods": one is the mic, the other
 records what plays in the AirPods (in testing, the second). Before relying on
 one in Meet, keep the call quiet and check that its level bar moves when you
 talk.
+
+Precision uses BlueZ 5.88 for its Bluetooth parser memory-safety fixes, with a
+temporary source override while nixpkgs has 5.87. Switching leaves the running
+Bluetooth daemon unchanged. Before checking the new version, reboot or deliberately
+run `sudo systemctl restart bluetooth` (this disconnects Bluetooth devices).
+Then re-run the AirPods call checks: mic and playback in Meet, mute/unmute around headset/music
+profile switches, reconnect while muted, and suspend/resume followed by another
+call. These require the real headset; source comparisons are not a hardware test.
 
 ## Voyager firmware build and flash
 
