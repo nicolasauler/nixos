@@ -21,7 +21,10 @@ in {
   config = lib.mkIf cfg.enable {
     services.postgresql = {
       enable = true;
-      package = pkgs.postgresql;
+      # The major version is chosen here, not inherited from nixpkgs' default: a
+      # new default major would start an empty cluster in a new data directory,
+      # and moving the data takes a pg_upgrade. This cluster runs 18.
+      package = pkgs.postgresql_18;
 
       # TCP on localhost only (listen_addresses = localhost).
       enableTCPIP = false;

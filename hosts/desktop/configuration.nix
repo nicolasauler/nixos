@@ -21,6 +21,7 @@
     ../../modules/services/ollama.nix
     ../../modules/services/kanata-ek68.nix
     ../../modules/programs/steam.nix
+    ../../modules/system/baseline.nix
   ];
 
   # certus-infra's observability stack (flake.nix imports it): off. Its Tempo
@@ -126,6 +127,18 @@
     };
   };
   virtualisation.podman.enable = true;
+
+  # Docker turns IPv4 forwarding on, and the firewall's forward chain filters
+  # nothing by default, so this host routed between the LAN, the tailnet and the
+  # container bridges unfiltered. Filter it, and let new connections in only
+  # from the containers' own bridges; replies and published ports come through
+  # the chain's established and DNAT accepts.
+  networking.firewall.filterForward = true;
+  networking.firewall.extraForwardRules = ''
+    iifname "docker0" accept comment "Docker's default bridge"
+    iifname "br-*" accept comment "networks Docker and Compose create"
+    iifname "podman*" accept comment "rootful podman's bridges"
+  '';
 
   # List packages installed in system profile. To search, run:
   # $ nix search wget
@@ -265,7 +278,7 @@
 
     nvidia = {
       modesetting.enable = true;
-      open = false;
+      open = true; # the module's own suggestion for Turing and later; this is Ampere
       nvidiaSettings = true;
     };
 
@@ -295,14 +308,15 @@
       nerd-fonts.inconsolata
       nerd-fonts.inconsolata-go
       nerd-fonts.fira-code
+      noto-fonts-color-emoji
     ];
 
     fontconfig = {
       defaultFonts = {
-        serif = ["InconslataGo Nerd Font"];
-        sansSerif = ["InconslataGo Nerd Font"];
-        monospace = ["InconslataGo Nerd Font Mono"];
-        emoji = ["InconslataGo Nerd Font"];
+        serif = ["InconsolataGo Nerd Font"];
+        sansSerif = ["InconsolataGo Nerd Font"];
+        monospace = ["InconsolataGo Nerd Font Mono"];
+        emoji = ["Noto Color Emoji"];
       };
     };
 
