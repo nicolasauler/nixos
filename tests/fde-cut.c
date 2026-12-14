@@ -19,6 +19,30 @@ static int target(int fd, const char *device) {
            stat(device, &disk) == 0 && file.st_rdev == disk.st_rdev;
 }
 
+static const char *grow_device;
+
+static void interrupt_open(void) {
+    // The real command has returned from activation but has not exited yet.
+    dprintf(STDERR_FILENO, "interrupting activated mapping\n");
+    kill(0, SIGINT);
+    _exit(1);
+}
+
+__attribute__((constructor)) static void fault(int argc, char **argv) {
+    const char *cut = getenv("CUT");
+    if (argc == 2 && strcmp(program_invocation_short_name, "resize2fs") == 0)
+        grow_device = argv[1];
+    if (!cut || strcmp(cut, "activate") != 0 || argc < 2 ||
+        strcmp(program_invocation_short_name, "cryptsetup") != 0)
+        return;
+    if (strcmp(argv[1], "open") == 0)
+        atexit(interrupt_open);
+    if (strcmp(argv[1], "close") == 0) {
+        dprintf(STDERR_FILENO, "interrupting supervisor during close\n");
+        kill(getppid(), SIGINT);
+    }
+}
+
 ssize_t read(int fd, void *buf, size_t count) {
     ssize_t (*original)(int, void *, size_t) = dlsym(RTLD_NEXT, "read");
     const char *cut = getenv("CUT");
@@ -80,7 +104,7 @@ static void after_write(int fd, off_t offset, ssize_t result) {
     if (strcmp(cut, "shrink") == 0 && target(fd, "/dev/vdb2") &&
         pread(fd, &state, 1, 1024 + 58) == 1 && (state & 2) && fsync(fd) == 0)
         freeze(offset, result);
-    if (strcmp(cut, "grow") == 0 && target(fd, "/dev/mapper/root") &&
+    if (strcmp(cut, "grow") == 0 && grow_device && target(fd, grow_device) &&
         ++writes == 5 && fsync(fd) == 0)
         freeze(offset, result);
 }

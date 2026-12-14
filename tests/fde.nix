@@ -34,6 +34,9 @@
         environment.systemPackages = with pkgs; [cryptsetup dosfstools e2fsprogs gptfdisk nixos-enter];
         specialisation.installed.configuration = lib.mkIf efi {
           virtualisation.bootPartition = "/dev/vdb1";
+          # Instrumentation raises this to 300s. Make the prompt outlast
+          # the default so only the generated root timeout exemption saves it.
+          boot.initrd.systemd.settings.Manager.DefaultDeviceTimeoutSec = lib.mkIf (scenario == "encrypt") (lib.mkForce 8);
           # The driver reads complete lines. Password prompts have no
           # newline and after the first prompt the kernel can fall silent.
           boot.initrd.systemd.services.prompt-lines = lib.mkIf (scenario != "restore") {
@@ -178,10 +181,38 @@
               machine.succeed("test ! -e /mnt/fde-backup", "umount /mnt", "cryptsetup close external",
                               "wipefs -a /dev/sda")
 
+          with subtest("A hidden encrypted mount cannot direct the backup to a plaintext filesystem"):
+              format_drive = f"{unlock} | cryptsetup luksFormat -q --iter-time=10 /dev/sda -"
+              machine.succeed(format_drive, connect, "mkfs.ext4 /dev/mapper/external",
+                              "mkdir /mnt/usb", "mount /dev/mapper/external /mnt/usb",
+                              "mount -t tmpfs -o size=1G tmpfs /mnt", "mkdir /mnt/usb",
+                              "findmnt -nro MAJ:MIN --mountpoint /mnt/usb")
+              assert "mount identity" in machine.fail(f"{backup} {flags} /mnt/usb")
+              machine.succeed("test ! -e /mnt/usb/fde-backup", "umount /mnt",
+                              "test ! -e /mnt/usb/fde-backup", "umount /mnt/usb")
+
+          with subtest("An AES drive mid-rekey cannot receive a backup"):
+              machine.succeed("cryptsetup close external",
+                              f"{unlock} | cryptsetup reencrypt --init-only --batch-mode --iter-time=10 /dev/sda",
+                              connect, "mount /dev/mapper/external /mnt",
+                              "cryptsetup status external | grep 'reencryption: *in-progress'")
+              targets = machine.succeed("${pkgs.lvm2.bin}/bin/dmsetup table external").splitlines()
+              assert len(targets) == 1 and targets[0].split()[:4] == [
+                  "0", machine.succeed("blockdev --getsz /dev/mapper/external").strip(), "crypt", "aes-xts-plain64"]
+              assert "reencryption" in machine.fail(f"{backup} {flags} /mnt")
+              machine.succeed("test ! -e /mnt/fde-backup", "umount /mnt", "cryptsetup close external",
+                              "wipefs -a /dev/sda")
+
+          with subtest("The live table alone cannot identify a detached backup header"):
+              machine.succeed(f"{unlock} | cryptsetup luksFormat -q --iter-time=10 --header /run/detached /dev/sda -",
+                              f"{connect} --header /run/detached", "mkfs.ext4 /dev/mapper/external",
+                              "mount /dev/mapper/external /mnt", "cryptsetup status external | grep 'type: *n/a'")
+              assert "matching LUKS backup metadata" in machine.fail(f"{backup} {flags} /mnt")
+              machine.succeed("test ! -e /mnt/fde-backup", "umount /mnt", "cryptsetup close external")
+
           with subtest("Back up a bootable system, then close and reopen the backup drive"):
-              machine.succeed(f"{unlock} | cryptsetup luksFormat -q --iter-time=10 /dev/sda -", connect,
-                              "mkfs.ext4 /dev/mapper/external", "mount /dev/mapper/external /mnt",
-                              "fallocate -l 512M /mnt/reserved")
+              machine.succeed(format_drive, connect, "mkfs.ext4 /dev/mapper/external",
+                              "mount /dev/mapper/external /mnt", "fallocate -l 512M /mnt/reserved")
               machine.fail(f"{backup} {flags} /mnt")
               machine.succeed("test ! -e /mnt/fde-backup", "rm /mnt/reserved",
                               "debugfs -w -R 'set_inode_field /data/message links_count 4' /dev/vdb2",
@@ -196,6 +227,14 @@
               machine.wait_until_fails("test -b /dev/sda", timeout=timedelta(seconds=15))
               connect_drive()
               machine.succeed(connect, "mount /dev/mapper/external /mnt", f"{backup} {flags} --verify /mnt")
+
+          with subtest("Verification and restore refuse a backup directory on a different filesystem"):
+              machine.succeed("mount -t tmpfs tmpfs /mnt/fde-backup")
+              before = machine.succeed("sha256sum /dev/vdb")
+              for command in [f"{backup} {flags} --verify", f"{restore} {flags} --confirm-plaintext"]:
+                  assert "mount identity" in machine.fail(f"{command} /mnt")
+              assert machine.succeed("sha256sum /dev/vdb") == before
+              machine.succeed("umount /mnt/fde-backup")
 
           with subtest("Unconfirmed or damaged backups must not change the target"):
               machine.succeed("dd if=/dev/zero of=/dev/vdb1 bs=1M count=256", "wipefs -a /dev/vdb2",
@@ -236,6 +275,16 @@
 
         ''
         + lib.optionalString (scenario == "encrypt") ''
+          with subtest("Ctrl+C after activation and again during cleanup leaves no mapping and preserves swap"):
+              machine.succeed("dd if=/dev/urandom of=/dev/vdb3 bs=1M count=1 conv=fsync")
+              before = machine.succeed("sha256sum /dev/vdb3")
+              group = "setsid --wait env --default-signal=INT LD_PRELOAD=${cut} CUT=activate"
+              refused = machine.fail(convert.replace("| ", f"| {group} ", 1) + " 2>&1")
+              assert "interrupting activated mapping" in refused, refused
+              machine.succeed("test -z \"$(ls -A /sys/class/block/vdb2/holders)\"")
+              assert "interrupting supervisor during close" in refused and "blkdiscard" not in refused, refused
+              assert machine.succeed("sha256sum /dev/vdb3") == before
+
           with subtest("A full clean-marked filesystem with inconsistent links must not authorize swap wiping"):
               machine.succeed(f"{unlock} | cryptsetup open /dev/vdb2 root",
                               "debugfs -w -R 'set_inode_field /data/message links_count 4' /dev/mapper/root",
@@ -243,8 +292,8 @@
                               "cryptsetup close root", "dd if=/dev/urandom of=/dev/vdb3 bs=1M count=1 conv=fsync")
               before = machine.succeed("sha256sum /dev/vdb3")
               refused = machine.fail(convert)
-              assert "e2fsck -fn /dev/mapper/root" in refused and "blkdiscard" not in refused, refused
-              machine.succeed("test ! -e /dev/mapper/root")
+              assert "e2fsck -fn /dev/mapper/fde." in refused and "blkdiscard" not in refused, refused
+              machine.succeed("test -z \"$(ls -A /sys/class/block/vdb2/holders)\"")
               assert machine.succeed("sha256sum /dev/vdb3") == before
               machine.succeed(f"{unlock} | cryptsetup open /dev/vdb2 root",
                               "debugfs -w -R 'set_inode_field /data/message links_count 1' /dev/mapper/root",
@@ -259,7 +308,7 @@
                               "cryptsetup close root", f"dd if=/dev/vdb2 of=/run/saved skip={sector} count=1",
                               f"dd if=/run/clear of=/dev/vdb2 seek={sector} conv=notrunc,fsync")
               assert "unwiped" in machine.fail(convert)
-              machine.succeed("test ! -e /dev/mapper/root",
+              machine.succeed("test -z \"$(ls -A /sys/class/block/vdb2/holders)\"",
                               f"dd if=/run/saved of=/dev/vdb2 seek={sector} conv=notrunc,fsync")
         ''
         + lib.optionalString (scenario == "encrypt" || tpm) ''
@@ -384,6 +433,22 @@
           with subtest("A failed low-level swap probe is not an empty signature list"):
               unchanged(f"export LD_PRELOAD=${cut} CUT=swap-error; {convert} 2>&1", "injected swap probe EIO")
 
+          with subtest("A secondary LUKS2 header alongside clean ext4 must be preserved, not preened"):
+              machine.succeed(f"{unlock} | cryptsetup luksFormat -q --iter-time=10 --luks2-metadata-size 4M /dev/vdc -",
+                              "dd if=/dev/vdb2 of=/run/original bs=4K skip=1024 count=1",
+                              "dd if=/dev/vdc of=/dev/vdb2 bs=4K skip=1024 seek=1024 count=1 conv=notrunc,fsync",
+                              "test $(blkid -p -o value -s TYPE /dev/vdb2) = ext4",
+                              "wipefs --output TYPE /dev/vdb2 | grep crypto_LUKS",
+                              "tune2fs -l /dev/vdb2 | grep 'Filesystem state: *clean'", "e2fsck -fn /dev/vdb2",
+                              "dd if=/dev/vdb2 of=/run/mixed bs=1M count=16")
+              before = machine.succeed("sha256sum /dev/vdb")
+              out = machine.fail(convert)
+              assert "unexpected signatures" in out and "e2fsck" not in out, out
+              work = out.splitlines()[0].split()[-1]
+              machine.succeed(f"cmp /run/mixed {work}/before-inspection.raw")
+              assert machine.succeed("sha256sum /dev/vdb") == before
+              machine.succeed("dd if=/run/original of=/dev/vdb2 bs=4K seek=1024 conv=notrunc,fsync")
+
           with subtest("Logging failure, failed fsck and insufficient shrink do not reach encryption"):
               unchanged("ulimit -f 0; " + convert + " 2>&1", "logging failed")
               machine.succeed("debugfs -w -R 'set_inode_field /data/message block[0] 0' /dev/vdb2")
@@ -450,7 +515,18 @@
               return pid, first_run
 
 
+          with subtest("Power loss before the first write of the normal final wipe"):
+              freeze(496 << 20, 1 << 20)
+              machine.crash()
+              machine.wait_for_unit("multi-user.target")
+              before = machine.succeed("sha256sum /dev/vdb")
+              refused = machine.fail(convert)
+              assert "final wipe" in refused and "restore the verified backup" in refused, refused
+              assert "--resume-only" not in refused and "cryptsetup repair" not in refused
+              assert machine.succeed("sha256sum /dev/vdb") == before
+
           with subtest("A second crash during the last repair's random wipe must never replay the damaged source"):
+              populate()
               freeze(16 << 20)
               machine.crash()
               machine.wait_for_unit("multi-user.target")
@@ -507,7 +583,7 @@
                   if event == "SIGINT":
                       assert "--resume-only" in resumed and "cryptsetup repair" not in resumed
                   if event == "grow":
-                      assert "grow.conf" in resumed and "resize2fs /dev/mapper/root" in resumed, resumed
+                      assert "grow.conf" in resumed and "resize2fs /dev/mapper/fde." in resumed, resumed
                   check_encrypted()
         '';
     };

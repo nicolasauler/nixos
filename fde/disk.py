@@ -18,7 +18,6 @@ import uuid
 MIB = 1024 * 1024
 SHIFT = 16 * MIB
 CIPHER = 'aes-xts-plain64'
-MAPPING = '/dev/mapper/root'
 IMAGES = ('gpt.bin', 'esp.img', 'root.partclone')
 
 
@@ -106,6 +105,12 @@ def check_swap(device, partuuid):
             f'expected unsigned swap partition {partuuid} on {device}')
 
 
+def require_free_mapping(mapping):
+    require(not os.path.lexists(mapping) and not any(
+        name.read_text().strip() == mapping.name for name in Path('/sys/class/block').glob('dm-*/dm/name')
+    ), f'{mapping} already exists')
+
+
 def preflight(args):
     step('Checking disk, GPT, kernel partition geometry, mounts, swap and holders.')
     run('udevadm', 'settle')
@@ -142,9 +147,7 @@ def preflight(args):
         else:
             idle(device)
         devices.append(device)
-    require(not os.path.lexists(MAPPING) and not any(
-        name.read_text().strip() == 'root' for name in Path('/sys/class/block').glob('dm-*/dm/name')
-    ), f'{MAPPING} already exists')
+    require_free_mapping(Path('/dev/mapper/root'))
     return gpt, devices
 
 
@@ -181,9 +184,20 @@ def manifest(args, gpt):
     return result
 
 
+def check_directory(number):
+    actual = os.stat('.').st_dev
+    require(f'{os.major(actual)}:{os.minor(actual)}' == number,
+            f'backup mount identity mismatch: expected {number}, got {os.major(actual)}:{os.minor(actual)}')
+
+
 def images(action, args, gpt, devices, work):
     esp, root, _ = devices
-    number = output('findmnt', '-nro', 'MAJ:MIN', '--mountpoint', args.mount)
+    # A mount can still be listed after its parent was overmounted. Pin
+    # the actual directory and use relative paths from here on.
+    mount = args.mount.absolute()
+    os.chdir(mount)
+    number = output('findmnt', '-nro', 'MAJ:MIN', '--mountpoint', mount)
+    check_directory(number)
     device = (Path('/sys/dev/block') / number).resolve(strict=True)
     require((device / 'dm/uuid').read_text().startswith('CRYPT-LUKS'),
             'mount the unlocked LUKS backup filesystem here first')
@@ -193,20 +207,36 @@ def images(action, args, gpt, devices, work):
     sectors = (device / 'size').read_text().strip()
     require(len(targets) == 1 and targets[0].split()[:4] == ['0', sectors, 'crypt', CIPHER],
             f'backup needs one full-length {CIPHER} target; do not use an unfinished conversion')
-    directory = args.mount.resolve(strict=True) / 'fde-backup'
-    if action == 'backup' and not args.verify:
+    # A pending key rotation can have exactly that table. cryptsetup status
+    # checks the backing header against the live UUID; unidentified is n/a.
+    status = output('cryptsetup', 'status', (device / 'dm/name').read_text().strip())
+    fields = {key.strip(): value.strip() for key, _, value in
+              (line.partition(':') for line in status.splitlines()[1:])}
+    require(fields.get('type') in ('LUKS1', 'LUKS2') and fields.get('cipher') == CIPHER and fields.get('device'),
+            'cannot identify matching LUKS backup metadata')
+    require('reencryption' not in fields, 'backup drive has unfinished reencryption')
+
+    directory = Path('fde-backup')
+    create = action == 'backup' and not args.verify
+    if create:
         require(probe(esp, 'TYPE') == 'vfat', 'expected a FAT ESP')
         size, used, clean = filesystem(root, args)
         require(clean and size == args.root_bytes, 'backup needs the clean original full-size ext4 filesystem')
         # Allow for the block bitmap, checksums, filesystem overhead and the GPT.
         needed = args.esp_bytes + used + size // 100 + 16 * MIB
-        available = shutil.disk_usage(args.mount).free
+        available = shutil.disk_usage('.').free
         require(available >= needed, f'backup needs {needed} bytes; only {available} available')
         # A clean flag and a valid partclone CRC cannot detect referenced
         # blocks missing from the allocation bitmap.
         run('e2fsck', '-fn', root)
         directory.mkdir(mode=0o700)
-        os.chdir(directory)
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fchdir(fd)
+    finally:
+        os.close(fd)
+    check_directory(number)
+    if create:
         run('sgdisk', '--backup=gpt.bin', args.disk)
         run('dd', f'if={esp}', 'of=esp.img', 'bs=4M', 'conv=fsync', 'status=progress')
         run('cmp', 'esp.img', esp)
@@ -215,8 +245,6 @@ def images(action, args, gpt, devices, work):
             json.dump(manifest(args, gpt), stream, indent=2)
         run('sync', '-f', '.')
 
-    require(not directory.is_symlink(), 'unexpected backup directory symlink')
-    os.chdir(directory)
     with open('manifest.json') as stream:
         require(json.load(stream) == manifest(args, gpt), 'backup manifest mismatch')
     run('partclone.chkimg', '-s', 'root.partclone', '-L', work / 'check.log')
@@ -261,15 +289,19 @@ def fingerprint(device, offset):
     return 'fde-' + base64.urlsafe_b64encode(digest.digest()).decode().rstrip('=')
 
 
+def save_header(root, work):
+    snapshot = work / 'before-inspection.raw'
+    if not snapshot.exists():
+        run('dd', f'if={root}', f'of={snapshot}', 'bs=1M', 'count=16', 'iflag=fullblock', 'conv=fsync')
+        require(snapshot.stat().st_size == SHIFT, 'short LUKS header snapshot')
+
+
 def luks_state(root, args, luks_uuid, work):
     require(probe(root, 'TYPE') == 'crypto_LUKS' and probe(root, 'UUID') == luks_uuid,
             f'not the expected LUKS volume {luks_uuid}')
     # Even luksDump can repair stale redundant metadata. Preserve both
     # copies and the keyslot area verbatim and inspect a disposable copy.
-    snapshot = work / 'before-inspection.raw'
-    if not snapshot.exists():
-        run('dd', f'if={root}', f'of={snapshot}', 'bs=1M', 'count=16', 'iflag=fullblock', 'conv=fsync')
-        require(snapshot.stat().st_size == SHIFT, 'short LUKS header snapshot')
+    save_header(root, work)
     with tempfile.NamedTemporaryFile(dir=work) as scratch:
         with open(root, 'rb') as source:
             for _ in range(SHIFT // MIB):
@@ -305,6 +337,11 @@ def luks_state(root, args, luks_uuid, work):
     subsystem = [line.split(':', 1)[1].strip() for line in info if line.startswith('Subsystem:')]
     require(subsystem == [fingerprint(root, args.root_bytes - SHIFT)],
             'data-shift fingerprint mismatch; do not repair or resume, restore the verified backup')
+    # After the final hotzone commit but before the wipe, only the final
+    # crypt segment is active. There is no next hotzone for 2.8.8 to resume.
+    require(not any(s['type'] == 'crypt' and int(s['offset']) == SHIFT and s['size'] == 'dynamic'
+                    and not s.get('flags') for s in segments),
+            'interrupted final wipe; do not repair or retry, restore the verified backup')
     return 'pending'
 
 
@@ -342,13 +379,13 @@ def crypt(*command):
     return 'success'
 
 
-def check_tail(root, size):
+def check_tail(root, size, mapping):
     # cryptsetup 2.8.8 moves the first 16 MiB to the last 16 MiB for a 32M
     # reduction, then uses CRYPT_WIPE_RANDOM, not zeros. Compare every sector
     # against its original via the mapping *before* fsck or growth changes it.
     step('Checking the entire temporary plaintext area against the decrypted prefix.')
     minimum = 256
-    with open(root, 'rb') as raw, open(MAPPING, 'rb') as clear:
+    with open(root, 'rb') as raw, open(mapping, 'rb') as clear:
         raw.seek(size - SHIFT)
         for index in range(SHIFT // 512):
             sector = raw.read(512)
@@ -379,6 +416,26 @@ def fsck(device, *, interrupted_grow=False):
         run(*command)
 
 
+def close_mapping(root, mapping, luks_uuid):
+    # An interrupted open may have activated the device without reporting
+    # success. Only close our per-run name on this partition, even if udev
+    # has not created the symlink yet. A second Ctrl+C must wait for close.
+    previous = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+    try:
+        holders = Path('/sys/class/block') / Path(root).name / 'holders'
+        for holder in holders.glob('dm-*'):
+            if (holder / 'dm/name').read_text().strip() == mapping.name:
+                expected = f'CRYPT-LUKS2-{uuid.UUID(luks_uuid).hex}-{mapping.name}'
+                require((holder / 'dm/uuid').read_text().strip() == expected, 'unexpected mapping UUID during cleanup')
+                try:
+                    step('+ cryptsetup close', mapping.name)
+                finally:
+                    subprocess.run(['cryptsetup', 'close', mapping.name], check=True, start_new_session=True)
+                return
+    finally:
+        signal.pthread_sigmask(signal.SIG_SETMASK, previous)
+
+
 def encrypt(args, devices, work):
     _, root, swap = devices
     # Bind subsequent runs to this conversion without a state file on the
@@ -387,6 +444,12 @@ def encrypt(args, devices, work):
     target = args.root_bytes - 64 * MIB
     require(target > 0 and target % 4096 == 0, 'unsupported root size')
     if probe(root, 'TYPE') == 'ext4':
+        # blkid's safe probe skips LUKS2 secondary headers. A torn initial
+        # header write can leave one alongside a clean ext4 superblock.
+        signatures = output('wipefs', '--noheadings', '--output', 'TYPE', root)
+        if signatures != 'ext4':
+            save_header(root, work)
+            raise SystemExit(f'unexpected signatures on {root}: {signatures}; restore the verified backup')
         size, _, clean = filesystem(root, args)
         # A cut inside resize2fs can leave the original size with an error
         # flag. Preen could clear the only evidence of an interrupted shrink.
@@ -415,30 +478,28 @@ def encrypt(args, devices, work):
                 require(crypt('reencrypt', '--resume-only', root) == 'success', 'resume after repair failed')
 
     require(luks_state(root, args, luks_uuid, work) == 'encrypted', 'reencryption still required; rerun to resume')
-    run('cryptsetup', 'open', '--type', 'luks2', root, 'root')
+    mapping = Path('/dev/mapper') / work.name
+    require_free_mapping(mapping)
     try:
-        capacity = int(output('blockdev', '--getsize64', MAPPING))
+        require(crypt('open', '--type', 'luks2', root, mapping.name) == 'success', 'activation failed')
+        capacity = int(output('blockdev', '--getsize64', mapping))
         require(capacity == args.root_bytes - SHIFT, 'unexpected mapped size')
-        check_tail(root, args.root_bytes)
-        size, _, clean = filesystem(MAPPING, args)
+        check_tail(root, args.root_bytes, mapping)
+        size, _, clean = filesystem(mapping, args)
         require(target <= size <= capacity, 'unexpected encrypted filesystem size')
         if size == capacity and clean:
             # Growth can commit the clean flag just before a power cut
             # skips the final forced check. Never infer that check from size.
-            run('e2fsck', '-fn', MAPPING)
+            run('e2fsck', '-fn', mapping)
         else:
-            fsck(MAPPING, interrupted_grow=not clean and size < capacity)
-            if filesystem(MAPPING, args)[0] < capacity:
-                run('resize2fs', MAPPING)
-                fsck(MAPPING)
-        size, _, clean = filesystem(MAPPING, args)
+            fsck(mapping, interrupted_grow=not clean and size < capacity)
+            if filesystem(mapping, args)[0] < capacity:
+                run('resize2fs', mapping)
+                fsck(mapping)
+        size, _, clean = filesystem(mapping, args)
         require(size == capacity and clean, 'filesystem not clean and full-size after grow')
     finally:
-        # A logging failure must not leave the decrypted mapping exposed.
-        try:
-            step('+ cryptsetup close root')
-        finally:
-            subprocess.run(['cryptsetup', 'close', 'root'], check=True)
+        close_mapping(root, mapping, luks_uuid)
     require(preflight(args)[1] == devices, 'devices changed during conversion')
     # Never discard an active mapping. A repeat run on a finished disk must
     # not rewrite swap just to report success.
@@ -466,11 +527,11 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (OSError, ValueError, KeyError, subprocess.CalledProcessError, SystemExit) as error:
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError, SystemExit, KeyboardInterrupt) as error:
         if isinstance(error, SystemExit) and not error.code:
             raise
         try:
-            step(f'STOP: {error}')
+            step('STOP: interrupted' if isinstance(error, KeyboardInterrupt) else f'STOP: {error}')
         except OSError as logging_error:
             sys.exit(f'STOP: {error}; logging failed: {logging_error}')
         sys.exit(1)

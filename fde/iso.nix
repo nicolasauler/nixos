@@ -11,21 +11,28 @@
     Don't run other disk tools at the same time. The keyboard is br-abnt2.
 
     1. Unlock your external LUKS drive (one full-length aes-xts-plain64
-       target) and mount its filesystem at /mnt. Run fde-backup /mnt.
-       Unmount, close, unplug, reconnect,
-       unlock and mount it again. Run fde-backup --verify /mnt. Only after
+       target, no pending reencryption or key rotation). Mount it at /mnt.
+       Run fde-backup /mnt. Unmount, close, unplug, reconnect, unlock and
+       mount it again. Run fde-backup --verify /mnt. Only after
        success, unmount, close and disconnect the backup drive.
     2. Before conversion, install a boot generation that unlocks the disk
-       by PARTUUID and mounts /dev/mapper/root. Boot this USB again.
+       by PARTUUID and mounts /dev/mapper/root. Write down its number.
+       Keep this USB stick FIRST in the BIOS boot order for the entire
+       conversion so even a restart after a power cut boots rescue.
     3. Run fde-encrypt. Enter the saved disk passphrase when prompted.
        After interruption boot this USB and rerun fde-encrypt. Until it
        succeeds, NEVER boot the installed system or run cryptsetup open on
-       root, not even read-only. Opening can trigger automatic recovery and
-       overwrite good data. On a data-shift fingerprint mismatch or dirty
-       plaintext, DO NOT REPAIR OR RETRY. Restore the verified backup.
+       root, not even read-only. Automatic recovery can bypass the
+       fingerprint check and overwrite good data. On a fingerprint mismatch,
+       interrupted final wipe, mixed signatures or dirty plaintext,
+       DO NOT REPAIR OR RETRY. Restore the verified backup.
        The log and any pre-repair header are private and volatile under
        /run; save them on encrypted storage before rebooting if needed.
-    4. Boot repair (only after fde-encrypt succeeds):
+    4. Only after fde-encrypt reports completion, put the internal disk
+       first again in the BIOS. If boot counting selects an older generation
+       after three failed boots, pick the encryption-day generation by hand:
+       the older ones cannot open the encrypted root.
+       Boot repair (only after fde-encrypt succeeds):
        cryptsetup open /dev/nvme0n1p2 root
        mount /dev/mapper/root /mnt && mount /dev/nvme0n1p1 /mnt/boot
        nixos-enter -c 'NIXOS_INSTALL_BOOTLOADER=1 /nix/var/nix/profiles/system/bin/switch-to-configuration boot'
