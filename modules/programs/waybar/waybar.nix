@@ -122,7 +122,7 @@ in {
         on-click = processes;
       };
       disk = {
-        path = "/";
+        paths = ["/"];
         interval = 15;
         format = "${label "/"} {percentage_used}% ${label "free"} {free}";
         states = {
