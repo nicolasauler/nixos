@@ -8,6 +8,7 @@
         diffutils
         e2fsprogs
         gptfdisk
+        lvm2
         partclone
         python3
         systemd

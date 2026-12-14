@@ -93,12 +93,17 @@ def idle(device):
     os.close(os.open(device, os.O_RDONLY | os.O_EXCL))
 
 
-def check_swap(device):
+def check_swap(device, partuuid):
     # blkdiscard's interactive signature check isn't a guard for piped input.
     # The raw backing partition for per-boot encrypted swap has no signature.
     idle(device)
     signatures = output('wipefs', '--noheadings', '--output', 'TYPE', device)
     require(not signatures, f'unexpected signature on old swap {device}: {signatures}')
+    # wipefs can also print nothing on I/O error. Demand successful probing
+    # of this GPT entry, not just the absence of recognized signatures.
+    fields = dict(line.split('=', 1) for line in output('blkid', '-p', '-o', 'export', device).splitlines())
+    require(fields.get('PART_ENTRY_UUID') == partuuid and 'TYPE' not in fields and 'PTTYPE' not in fields,
+            f'expected unsigned swap partition {partuuid} on {device}')
 
 
 def preflight(args):
@@ -133,7 +138,7 @@ def preflight(args):
         kernel = output('lsblk', '-bdnro', 'TYPE,PKNAME,START,SIZE,PARTUUID', device)
         require(kernel == f"part {Path(disk).name} {part['start']} {size} {partuuid}", f'unexpected kernel device: {kernel}')
         if number == 3:
-            check_swap(device)
+            check_swap(device, partuuid)
         else:
             idle(device)
         devices.append(device)
@@ -178,11 +183,16 @@ def manifest(args, gpt):
 
 def images(action, args, gpt, devices, work):
     esp, root, _ = devices
-    source = output('findmnt', '-nro', 'SOURCE', '--mountpoint', args.mount)
-    dm_uuid = Path('/sys/class/block') / Path(source).resolve(strict=True).name / 'dm/uuid'
-    require(output('lsblk', '-dnro', 'TYPE', source) == 'crypt' and
-            dm_uuid.read_text().startswith('CRYPT-LUKS'),
+    number = output('findmnt', '-nro', 'MAJ:MIN', '--mountpoint', args.mount)
+    device = (Path('/sys/dev/block') / number).resolve(strict=True)
+    require((device / 'dm/uuid').read_text().startswith('CRYPT-LUKS'),
             'mount the unlocked LUKS backup filesystem here first')
+    # An unfinished LUKS conversion can expose plaintext through linear
+    # targets. Check the live table, not just the UUID. Never use --showkeys.
+    targets = output('dmsetup', 'table', f'/dev/{device.name}').splitlines()
+    sectors = (device / 'size').read_text().strip()
+    require(len(targets) == 1 and targets[0].split()[:4] == ['0', sectors, 'crypt', CIPHER],
+            f'backup needs one full-length {CIPHER} target; do not use an unfinished conversion')
     directory = args.mount.resolve(strict=True) / 'fde-backup'
     if action == 'backup' and not args.verify:
         require(probe(esp, 'TYPE') == 'vfat', 'expected a FAT ESP')
@@ -377,7 +387,10 @@ def encrypt(args, devices, work):
     target = args.root_bytes - 64 * MIB
     require(target > 0 and target % 4096 == 0, 'unsupported root size')
     if probe(root, 'TYPE') == 'ext4':
-        size, _, _ = filesystem(root, args)
+        size, _, clean = filesystem(root, args)
+        # A cut inside resize2fs can leave the original size with an error
+        # flag. Preen could clear the only evidence of an interrupted shrink.
+        require(clean, 'dirty plaintext; do not retry the shrink, restore the verified backup')
         require(size in (args.root_bytes, target), 'unexpected plaintext size; do not shrink again')
         fsck(root)
         size, used, clean = filesystem(root, args)
@@ -409,7 +422,11 @@ def encrypt(args, devices, work):
         check_tail(root, args.root_bytes)
         size, _, clean = filesystem(MAPPING, args)
         require(target <= size <= capacity, 'unexpected encrypted filesystem size')
-        if size < capacity or not clean:
+        if size == capacity and clean:
+            # Growth can commit the clean flag just before a power cut
+            # skips the final forced check. Never infer that check from size.
+            run('e2fsck', '-fn', MAPPING)
+        else:
             fsck(MAPPING, interrupted_grow=not clean and size < capacity)
             if filesystem(MAPPING, args)[0] < capacity:
                 run('resize2fs', MAPPING)
@@ -429,7 +446,7 @@ def encrypt(args, devices, work):
     status = subprocess.run(zero).returncode
     require(status in (0, 1), 'could not read swap')
     if status == 1:
-        check_swap(swap)
+        check_swap(swap, args.swap_partuuid)
         run('blkdiscard', '--zeroout', swap)
         run(*zero)
     step('Done. Root encrypted and checked; old swap zeroed.')

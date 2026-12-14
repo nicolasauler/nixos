@@ -648,15 +648,19 @@ overrides). Run them as root from rescue media, with the entire internal
 disk idle. Don't run other disk tools alongside them.
 
 - `fde-backup /mnt` saves the GPT, ESP and allocated ext4 blocks on a mounted,
-  unlocked LUKS drive, then checks the image, sizes and SHA-256 manifest.
+  unlocked LUKS drive (one full-length `aes-xts-plain64` target), then checks
+  the image, sizes and SHA-256 manifest.
   Reconnect, unlock and mount the drive again; run `fde-backup --verify /mnt`.
 - `fde-encrypt` shrinks ext4, encrypts in place, checks the temporary copy was
   wiped, grows and checks ext4, and zeroes old swap. Only run it with a verified
-  backup and a boot entry prepared for `/dev/mapper/root`. After interruption
-  boot the installer and rerun the same command. If the temporary copy no
-  longer matches its fingerprint, **do not repair**: restore the verified
-  backup. Logs and pre-repair headers in `/run` are private and disappear at
-  reboot. Treat these files like the backup.
+  backup and a boot entry prepared for `/dev/mapper/root`. After interruption,
+  boot the installer and rerun `fde-encrypt`. **Until it succeeds, never boot
+  the installed system or run `cryptsetup open` on root, not even read-only.**
+  Opening can trigger automatic recovery and overwrite good data. Boot repair
+  is for after successful conversion only. On a data-shift fingerprint mismatch
+  or dirty plaintext, **do not repair or retry**: restore the verified backup.
+  Logs and pre-repair headers in `/run` are private and disappear at reboot.
+  Treat these files like the backup.
 - `fde-restore --confirm-plaintext /mnt` overwrites the original disk and
   **returns root to plaintext**, losing changes since backup. It requires the
   original disk and partition layout to remain identifiable.
@@ -665,8 +669,9 @@ disk idle. Don't run other disk tools alongside them.
 `fde-encrypt` checks encryption, bootloader rescue with `nixos-enter`, and
 passphrase boot. `fde-refusals` checks that unsafe layouts, filesystem
 errors and failed wipes stop the operation. Two longer checks run locally:
-`fde-interruptions` tests Ctrl+C and cuts power during encryption, its last
-chunk, repair and filesystem growth; `fde-tpm` tests PCR 7, forgotten-PIN
+`fde-interruptions` tests Ctrl+C and cuts power during shrink, encryption
+(including a short penultimate chunk and the last chunk), repair and
+filesystem growth; `fde-tpm` tests PCR 7, forgotten-PIN
 rescue, recovery key and passphrase fallback, and re-enrolment. Only
 disposable test inputs go into these VMs. None changes a host configuration.
 

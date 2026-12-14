@@ -1,14 +1,15 @@
-// Only loaded inside the interruption VM. Stop the actual tool in a write,
-// rather than hoping a sleep hits a particular 16 MiB chunk. Also inject
-// a real wipe I/O error and make resize2fs leave too little space.
+// Guest-only faults. Stop the actual tool at a chosen write, rather than
+// hoping a sleep hits the right hotzone or filesystem transition.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/fs.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/ioctl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -18,11 +19,23 @@ static int target(int fd, const char *device) {
            stat(device, &disk) == 0 && file.st_rdev == disk.st_rdev;
 }
 
-static void freeze(off_t offset) {
+ssize_t read(int fd, void *buf, size_t count) {
+    ssize_t (*original)(int, void *, size_t) = dlsym(RTLD_NEXT, "read");
+    const char *cut = getenv("CUT");
+    if (cut && strcmp(cut, "swap-error") == 0 &&
+        strcmp(program_invocation_short_name, "blkid") == 0 && target(fd, "/dev/vdb3")) {
+        dprintf(STDERR_FILENO, "injected swap probe EIO\n");
+        errno = EIO;
+        return -1;
+    }
+    return original(fd, buf, count);
+}
+
+static void freeze(off_t offset, size_t count) {
     int marker = open("/run/cut", O_WRONLY | O_CREAT | O_EXCL, 0600);
     if (marker < 0)
         return;
-    dprintf(marker, "%d %ld\n", getpid(), offset);
+    dprintf(marker, "%d %ld %zu\n", getpid(), offset, count);
     close(marker);
     raise(SIGSTOP);
 }
@@ -30,8 +43,17 @@ static void freeze(off_t offset) {
 ssize_t write(int fd, const void *buf, size_t count) {
     ssize_t (*original)(int, const void *, size_t) = dlsym(RTLD_NEXT, "write");
     const char *cut = getenv("CUT");
-    if (cut && count == (1 << 20) && target(fd, "/dev/vdb2") &&
-        lseek(fd, 0, SEEK_CUR) == (496 << 20)) {
+    if (!cut || !target(fd, "/dev/vdb2"))
+        return original(fd, buf, count);
+
+    off_t offset = lseek(fd, 0, SEEK_CUR);
+    off_t start, bytes;
+    size_t length;
+    if (sscanf(cut, "%ld:%zu", &start, &length) == 2 && offset == start && count == length)
+        freeze(offset, count);
+
+    if (count == (1 << 20) && ioctl(fd, BLKGETSIZE64, &bytes) == 0 &&
+        offset == bytes - (16 << 20)) {
         if (strcmp(cut, "wipe-error") == 0) {
             errno = EIO;
             return -1;
@@ -39,27 +61,28 @@ ssize_t write(int fd, const void *buf, size_t count) {
         if (strcmp(cut, "wipe-cut") == 0) {
             ssize_t result = original(fd, buf, count);
             if (result == (ssize_t)count && fsync(fd) == 0)
-                freeze(496 << 20);
+                freeze(offset, count);
             return result;
         }
-    }
-    if (cut && atol(cut) > 0 && count == (16 << 20) && target(fd, "/dev/vdb2")) {
-        off_t offset = lseek(fd, 0, SEEK_CUR);
-        if (offset == (atol(cut) << 20))
-            freeze(offset);
     }
     return original(fd, buf, count);
 }
 
-// Interrupt growth after the initial dirty superblock and several writes
-// to filesystem metadata, rather than at entry to resize2fs.
 static void after_write(int fd, off_t offset, ssize_t result) {
     static unsigned writes;
     const char *cut = getenv("CUT");
-    if (cut && strcmp(cut, "0") == 0 && result > 0 &&
-        strcmp(program_invocation_short_name, "resize2fs") == 0 &&
-        target(fd, "/dev/mapper/root") && ++writes == 5 && fsync(fd) == 0)
-        freeze(offset);
+    if (!cut || result <= 0 || strcmp(program_invocation_short_name, "resize2fs") != 0)
+        return;
+
+    // Shrink: wait for EXT2_ERROR_FS in the primary ext4 superblock.
+    // Growth: interrupt after several additional metadata writes.
+    unsigned char state;
+    if (strcmp(cut, "shrink") == 0 && target(fd, "/dev/vdb2") &&
+        pread(fd, &state, 1, 1024 + 58) == 1 && (state & 2) && fsync(fd) == 0)
+        freeze(offset, result);
+    if (strcmp(cut, "grow") == 0 && target(fd, "/dev/mapper/root") &&
+        ++writes == 5 && fsync(fd) == 0)
+        freeze(offset, result);
 }
 
 ssize_t pwrite64(int fd, const void *buf, size_t count, off64_t offset) {

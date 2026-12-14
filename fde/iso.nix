@@ -10,19 +10,23 @@
     internal disk unmounted; disable swap and close any mappings on it.
     Don't run other disk tools at the same time. The keyboard is br-abnt2.
 
-    1. Unlock your prepared external LUKS drive and mount its filesystem
-       at /mnt. Run fde-backup /mnt. Unmount, close, unplug, reconnect,
+    1. Unlock your external LUKS drive (one full-length aes-xts-plain64
+       target) and mount its filesystem at /mnt. Run fde-backup /mnt.
+       Unmount, close, unplug, reconnect,
        unlock and mount it again. Run fde-backup --verify /mnt. Only after
        success, unmount, close and disconnect the backup drive.
     2. Before conversion, install a boot generation that unlocks the disk
        by PARTUUID and mounts /dev/mapper/root. Boot this USB again.
     3. Run fde-encrypt. Enter the saved disk passphrase when prompted.
-       On interruption boot this USB and run the same command again.
-       On a data-shift fingerprint mismatch, DO NOT REPAIR. Restore the
-       verified backup. Don't boot the installed system until success. The log
-       and any pre-repair header are private and volatile under /run;
-       save them on encrypted storage before rebooting if needed.
-    4. Boot repair: cryptsetup open /dev/nvme0n1p2 root
+       After interruption boot this USB and rerun fde-encrypt. Until it
+       succeeds, NEVER boot the installed system or run cryptsetup open on
+       root, not even read-only. Opening can trigger automatic recovery and
+       overwrite good data. On a data-shift fingerprint mismatch or dirty
+       plaintext, DO NOT REPAIR OR RETRY. Restore the verified backup.
+       The log and any pre-repair header are private and volatile under
+       /run; save them on encrypted storage before rebooting if needed.
+    4. Boot repair (only after fde-encrypt succeeds):
+       cryptsetup open /dev/nvme0n1p2 root
        mount /dev/mapper/root /mnt && mount /dev/nvme0n1p1 /mnt/boot
        nixos-enter -c 'NIXOS_INSTALL_BOOTLOADER=1 /nix/var/nix/profiles/system/bin/switch-to-configuration boot'
        umount -R /mnt && cryptsetup close root
