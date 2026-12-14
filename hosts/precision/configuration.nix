@@ -80,23 +80,23 @@
     # loads it from the libpipewire it was built against, so WirePlumber is built
     # against this PipeWire too (nixpkgs' own build, while nothing patches it
     # here). The script below also relies on this PipeWire's bluez5 Route and
-    # Props behaviour and on its param cache, so any other PipeWire version fails
-    # evaluation until someone checks all of that.
+    # Props behaviour and on its param cache. Those files are unchanged in
+    # 1.6.12; any other version fails evaluation until someone checks all of that.
     pipewire =
-      if pkgs.pipewire.version == "1.6.11"
+      if builtins.elem pkgs.pipewire.version ["1.6.11" "1.6.12"]
       then pkgs.pipewire
       else throw "pipewire ${pkgs.pipewire.version}: check that it has upstream d80b8060 and b7246d0d (pipewire!2997, !3004; on the 1.6 branch 335e4662 and 5412be36), re-applying them as patches if not; check hosts/precision/wireplumber/bluez-loopback-mute.lua against its bluez5 Route and Props behaviour and its param cache (src/pipewire/impl-device.c, impl-node.c), and update README's AirPods section; then update the version in hosts/precision/configuration.nix";
     wireplumber = pkgs.wireplumber.override {inherit pipewire;};
     # WirePlumber's Bluetooth input can keep a mute where no tool shows it, and a
     # profile switch can drop a mute set just before it; wireplumber/
     # bluez-loopback-mute.lua keeps the mute where every tool looks. It hooks into
-    # WirePlumber's route restore (checked against 0.5.18, 0.5.19 and 0.5.20) and relies
+    # WirePlumber's route restore (checked against 0.5.18 through 0.5.21) and relies
     # on the bluez5 Route behaviour of the PipeWire pinned above, so any other
     # WirePlumber version fails evaluation until someone checks the script
     # against it. The build checks the script with WirePlumber's Lua (5.5) and
     # the fragment with PipeWire's SPA JSON parser.
     bluezLoopbackMute =
-      if builtins.elem wireplumber.version ["0.5.18" "0.5.19" "0.5.20"]
+      if builtins.elem wireplumber.version ["0.5.18" "0.5.19" "0.5.20" "0.5.21"]
       then
         pkgs.runCommand "wireplumber-bluez-loopback-mute" {
           nativeBuildInputs = [pkgs.lua5_5 pipewire];
@@ -319,6 +319,36 @@
     };
     cpu.intel.updateMicrocode = true;
     bluetooth = {
+      # 5.88 fixes Bluetooth parser memory-safety bugs before nixpkgs catches up.
+      # Its adapter.c already has #2283 (the #2282 discovery crash backport).
+      # Refresh the readline patch for gatttool's upstream removal, keeping its
+      # remaining link fixes. A new base version needs this override removed.
+      package =
+        if pkgs.bluez.version == "5.87"
+        then
+          pkgs.bluez.overrideAttrs (old: {
+            version = "5.88";
+            src = pkgs.fetchurl {
+              url = "https://www.kernel.org/pub/linux/bluetooth/bluez-5.88.tar.xz";
+              hash = "sha256-aVLDnrX4sO5xLMUKs7z/A74XxBDdl8pkD0hJ2aFlO6M=";
+            };
+            patches =
+              map
+              (patch:
+                if builtins.baseNameOf (toString patch) == "lreadline.patch"
+                then ./bluez-readline.patch
+                else patch)
+              (builtins.filter
+                (patch: (patch.name or "") != "fix-uuid-discovery-segfault")
+                (old.patches or []));
+            # gatttool is no longer in 5.88; bluetoothctl provides GATT commands.
+            postInstall =
+              builtins.replaceStrings
+              ["install -Dm755 attrib/gatttool $out/bin/gatttool"]
+              [""]
+              old.postInstall;
+          })
+        else throw "bluez ${pkgs.bluez.version}: precision's 5.88 source override was checked only against nixpkgs 5.87; if nixpkgs now has 5.88 or later, drop this override, otherwise review its patches; rerun README's AirPods call checks after switching";
       enable = true;
       powerOnBoot = true;
     };
