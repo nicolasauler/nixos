@@ -173,6 +173,12 @@ in
           return m.execute("systemctl is-active --quiet cups.service")[0] == 0
 
 
+      def received(n):
+          # job n's document, kept by -k; its hold command's output, an empty
+          # n-*.prn, sits next to it
+          return f"find ${spool} -maxdepth 1 -type f -name '{n}-*' ! -name '*.prn' ! -empty | grep -q ."
+
+
       with subtest("from boot, cupsd is not running: only its socket and Avahi are"):
           laptop.succeed("systemctl is-active cups.socket avahi-daemon.service")
           assert not running(laptop), "cupsd is up with nothing printing"
@@ -211,7 +217,7 @@ in
           laptop.succeed("runuser -u ${user} -- lp -d ${queue} ${page}")
           # job 1's document, in whichever format CUPS picked from the printer's
           # list (it rasterises to image/urf here), then the laptop's side of it
-          printer.wait_until_succeeds("test -s ${spool}/1-*", timeout=timedelta(seconds=120))
+          printer.wait_until_succeeds(received(1), timeout=timedelta(seconds=120))
           laptop.wait_until_succeeds("lpstat -W completed -o ${queue} | grep -q '^${queue}-1 '", timeout=timedelta(seconds=120))
           completed = time.monotonic()
 
@@ -231,7 +237,7 @@ in
           laptop.succeed("runuser -u ${user} -- lp -d ${queue} ${page}")
           laptop.wait_for_unit("cups.service")
           # the printer numbers its own jobs, so the second document is 2-*
-          printer.wait_until_succeeds("test -s ${spool}/2-*", timeout=timedelta(seconds=120))
+          printer.wait_until_succeeds(received(2), timeout=timedelta(seconds=120))
 
       with subtest("with discovery off, nothing on the laptop speaks mDNS"):
           quiet.fail("systemctl cat avahi-daemon.service")
@@ -251,7 +257,7 @@ in
           quiet.wait_until_succeeds(f"test $({busy}) -ge 2", timeout=timedelta(seconds=60))
           quiet.fail("lpstat -W completed -o direct | grep -q '^direct-1 '")
           printer.succeed("rm ${hold}")
-          printer.wait_until_succeeds("test -s ${spool}/3-*", timeout=timedelta(seconds=120))
+          printer.wait_until_succeeds(received(3), timeout=timedelta(seconds=120))
           quiet.wait_until_succeeds("lpstat -W completed -o direct | grep -q '^direct-1 '", timeout=timedelta(seconds=120))
     '';
   }
