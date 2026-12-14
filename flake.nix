@@ -68,6 +68,7 @@
     ...
   } @ inputs: let
     system = "x86_64-linux";
+    tools = import ./fde {inherit pkgs;};
     pkgs = import nixpkgs {
       inherit system;
       config = {
@@ -142,8 +143,9 @@
       # carries unfree software that may not be redistributed, and one push
       # publishes it permanently.
       #
-      # The drivers of `checks.fingerprint-pam`, `checks.printing-on-demand` and
-      # `checks.encrypted-dns` are safe to push, but note WHY: they are safe by
+      # The drivers of `checks.fingerprint-pam`, `checks.printing-on-demand`,
+      # `checks.encrypted-dns`, `checks.fde-restore` and `checks.fde-encrypt`
+      # (disposable test passphrases) are safe to push, but note WHY: safe by
       # VALUE, not by structure — none declares a credential. Add a real one to
       # any and every push of that driver publishes it to a PUBLIC cache,
       # permanently, with no other signal. Push `.driver`, never the check
@@ -159,6 +161,7 @@
     # .github/workflows/ci.yaml and explained next to the devShell's push
     # instructions above.
     checks.${system} = {
+      inherit (import ./tests/fde.nix {inherit pkgs tools;}) fde-restore fde-encrypt fde-interruptions fde-tpm;
       # Takes only `pkgs`: it imports ./modules/services/fingerprint.nix directly
       # and drives libfprint's virtual reader, so it needs no flake input.
       fingerprint-pam = import ./tests/fingerprint-pam.nix {
@@ -186,6 +189,8 @@
     # The Voyager's firmware, built here rather than in Oryx so it can carry a QMK
     # module (Swap Hands on the mirror layer): see firmware/voyager/default.nix.
     packages.${system} = {
+      inherit (tools) fde-backup fde-restore fde-encrypt;
+      rescue-iso = import ./fde/iso.nix {inherit nixpkgs system tools;};
       voyager-firmware = pkgs.callPackage ./firmware/voyager {};
       voyager-layout-update = pkgs.callPackage ./firmware/voyager/update {};
     };

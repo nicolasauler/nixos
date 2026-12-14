@@ -615,7 +615,7 @@ Two jobs, and only one of them gates a merge.
 | job | required | needs KVM | what it does |
 |---|---|---|---|
 | `Host evaluation` | **yes** | no | evaluates `notebook`, `precision` and `precision-printing` toplevels |
-| `NixOS VM checks` | no | yes | builds and boots `checks.fingerprint-pam`, `checks.printing-on-demand` |
+| `NixOS VM checks` | no | yes | boots `fingerprint-pam`, `printing-on-demand`, `encrypted-dns`, `fde-restore` and `fde-encrypt` |
 
 `desktop` is absent from `Host evaluation` because it imports a private
 `certus-infra` module, so a public runner cannot evaluate it. That is tracked as
@@ -639,6 +639,33 @@ or hash in a fixed-output derivation evaluates fine. Realising `system.checks` w
 tried to close this and reverted — warm it took 9s, cold it compiled Hyprland for 17
 minutes and hit the timeout.
 
+### Disk encryption tooling
+
+`nix build .#rescue-iso` makes an offline installer with a Brazilian keyboard
+and instructions in `/root/README`. The following commands default to
+precision's original GPT, partition sizes and identifiers (`--help` lists the
+overrides). Run them as root from rescue media, with the entire internal
+disk idle. Don't run other disk tools alongside them.
+
+- `fde-backup /mnt` saves the GPT, ESP and allocated ext4 blocks on a mounted,
+  unlocked LUKS drive, then checks the image, sizes and SHA-256 manifest.
+  Reconnect, unlock and mount the drive again; run `fde-backup --verify /mnt`.
+- `fde-encrypt` shrinks ext4, encrypts in place, checks the temporary copy was
+  wiped, grows and checks ext4, and zeroes old swap. Only run it with a verified
+  backup and a boot entry prepared for `/dev/mapper/root`. After interruption
+  boot the installer and rerun the same command. Logs and pre-repair headers
+  in `/run` are private and disappear at reboot.
+- `fde-restore --confirm-plaintext /mnt` overwrites the original disk and
+  **returns root to plaintext**, losing changes since backup. It requires the
+  original disk and partition layout to remain identifiable.
+
+`nix build -L .#checks.x86_64-linux.fde-restore` boots a restored raw partition;
+`fde-encrypt` checks encryption, bootloader rescue with `nixos-enter`, and
+passphrase boot. Two longer checks run locally: `fde-interruptions` cuts power
+during encryption, its last chunk and filesystem growth, and tests SIGINT;
+`fde-tpm` tests PCR 7 with a PIN, passphrase fallback and re-enrolment. Only
+disposable test inputs go into these VMs. None changes a host configuration.
+
 ### Checks
 
 ```
@@ -647,7 +674,7 @@ nix build .#checks.x86_64-linux.printing-on-demand       # public inputs only
 nix build .#checks.x86_64-linux.hyprland-session         # public inputs, local only
 ```
 
-All three boot real VMs and need `/dev/kvm`. `fingerprint-pam` takes about a minute
+All VM checks need `/dev/kvm`. `fingerprint-pam` takes about a minute
 warm; `printing-on-demand` waits out cupsd's idle timeout and takes nearly three.
 `fingerprint-pam` proves, against libfprint's virtual reader, that `polkit-1`
 accepts a fingerprint on its own and is the only PAM service that consults the
@@ -680,7 +707,7 @@ its URL and signing key there too. `nix config show` shows the effective setting
 new Nix commands read the corrected user file without a rebuild.
 
 Pull needs nothing: it is armed by the devShell. Push happens from CI on merged
-code. If you ever need to push by hand, push only the two public checks' drivers
+code. If you ever need to push by hand, push only the public CI checks' drivers
 (`.driver`, as in `flake.nix`), never the checks themselves, and read `flake.nix`
 first.
 

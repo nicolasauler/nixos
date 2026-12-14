@@ -1,0 +1,353 @@
+"""Shared disk checks and transitions for the three offline rescue commands."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+
+
+MIB = 1024 * 1024
+SHIFT = 16 * MIB
+MAPPING = '/dev/mapper/root'
+IMAGES = ('gpt.bin', 'esp.img', 'root.partclone')
+
+
+def require(condition, message):
+    if not condition:
+        raise SystemExit(f'STOP: {message}')
+
+
+def output(*command):
+    return subprocess.check_output(command, text=True).strip()
+
+
+def run(*command):
+    print('+', *command)
+    subprocess.run(command, check=True)
+
+
+def arguments(action):
+    parser = argparse.ArgumentParser(prog=f'fde-{action}', allow_abbrev=False)
+    parser.add_argument('--disk', default='/dev/nvme0n1')
+    parser.add_argument('--disk-uuid', default='b6d5e266-808c-4c90-875d-fffc9bc3f784')
+    parser.add_argument('--disk-bytes', type=int, default=1024209543168)
+    parser.add_argument('--esp-partuuid', default='a43b1fa3-debf-4838-9b2d-bc28bfa68cd3')
+    parser.add_argument('--esp-bytes', type=int, default=1073741824)
+    parser.add_argument('--root-partuuid', default='28407dda-619e-4aa0-9a0b-388725f551b8')
+    parser.add_argument('--root-bytes', type=int, default=949595267072)
+    parser.add_argument('--fs-uuid', default='06da8b1e-1b74-4799-ad55-24490428df54')
+    parser.add_argument('--swap-partuuid', default='528e1e72-aae8-4bc5-abea-199bf58318f5')
+    parser.add_argument('--swap-bytes', type=int, default=73532500480)
+    if action != 'encrypt':
+        parser.add_argument('mount', type=Path, help='mount point of the unlocked LUKS backup drive')
+    if action == 'backup':
+        parser.add_argument('--verify', action='store_true', help='only verify an existing backup')
+    if action == 'restore':
+        parser.add_argument('--confirm-plaintext', action='store_true', required=True,
+                            help='overwrite the original disk and return it to plaintext')
+    return parser.parse_args(sys.argv[3:])
+
+
+def table(disk):
+    gpt = json.loads(output('sfdisk', '--json', disk))['partitiontable']
+    require(gpt['label'] == 'gpt' and gpt['sectorsize'] == 512, 'expected a GPT with 512-byte sectors')
+    # sfdisk also reads the staged partition table from a sparse file. Its
+    # device name will differ. Compare all the on-disk fields, not the paths.
+    del gpt['device']
+    for part in gpt['partitions']:
+        del part['node']
+    return gpt
+
+
+def idle(device):
+    path = Path(device)
+    require(path.is_block_device(), f'{device} is not a block device')
+    holders = Path('/sys/class/block') / path.name / 'holders'
+    require(not any(holders.iterdir()), f'{device} has a holder')
+    mounted = output('findmnt', '-rn', '-o', 'MAJ:MIN').splitlines()
+    require(output('lsblk', '-dnro', 'MAJ:MIN', device) not in mounted, f'{device} is mounted')
+    for active in output('swapon', '--show=NAME', '--raw', '--noheadings').splitlines():
+        require(not path.samefile(active), f'{device} is active swap')
+    # The kernel can see exclusive users outside our mount namespace too.
+    os.close(os.open(device, os.O_RDONLY | os.O_EXCL))
+
+
+def preflight(args):
+    print('Checking disk, GPT, kernel partition geometry, mounts, swap and holders.')
+    run('udevadm', 'settle')
+    disk = args.disk
+    require(str(Path(disk).resolve(strict=True)) == disk, 'use the canonical disk path')
+    require(output('lsblk', '-bdnro', 'TYPE,SIZE', disk) == f'disk {args.disk_bytes}',
+            f'expected a {args.disk_bytes}-byte disk at {disk}')
+    idle(disk)
+    gpt = table(disk)
+    require(gpt['id'].lower() == args.disk_uuid and len(gpt['partitions']) == 3, 'wrong GPT identity or partition count')
+    expected = [
+        (args.esp_partuuid, args.esp_bytes, 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b'),
+        (args.root_partuuid, args.root_bytes, '0fc63daf-8483-4772-8e79-3d69d8477de4'),
+        (args.swap_partuuid, args.swap_bytes, '0657fd6d-a4ab-43c4-84e5-0933c84b4f4f'),
+    ]
+    devices = []
+    for number, (partuuid, size, kind) in enumerate(expected, 1):
+        device = disk + ('p' if disk[-1].isdigit() else '') + str(number)
+        part = gpt['partitions'][number - 1]
+        require(part['uuid'].lower() == partuuid and part['size'] * 512 == size and part['type'].lower() == kind,
+                f'wrong GPT entry for {device}: expected {partuuid}, {size} bytes, type {kind}')
+        kernel = output('lsblk', '-bdnro', 'TYPE,PKNAME,START,SIZE,PARTUUID', device)
+        require(kernel == f"part {Path(disk).name} {part['start']} {size} {partuuid}", f'unexpected kernel device: {kernel}')
+        idle(device)
+        devices.append(device)
+    require(not os.path.lexists(MAPPING) and not any(
+        name.read_text().strip() == 'root' for name in Path('/sys/class/block').glob('dm-*/dm/name')
+    ), f'{MAPPING} already exists')
+    return gpt, devices
+
+
+def probe(device, field):
+    # Don't trust the udev cache after changes by resize2fs or cryptsetup.
+    return output('blkid', '-p', '-s', field, '-o', 'value', device)
+
+
+def filesystem(device, args):
+    require(probe(device, 'TYPE') == 'ext4' and probe(device, 'UUID') == args.fs_uuid,
+            f'expected ext4 UUID {args.fs_uuid} on {device}')
+    fields = {}
+    for line in output('tune2fs', '-l', device).splitlines():
+        key, _, value = line.partition(':')
+        fields[key] = value.strip()
+    block = int(fields['Block size'])
+    size = int(fields['Block count']) * block
+    used = size - int(fields['Free blocks']) * block
+    clean = fields['Filesystem state'] == 'clean' and 'needs_recovery' not in fields['Filesystem features'].split()
+    print(f'{device}: ext4 {size} bytes, {used} allocated, clean={clean}')
+    return size, used, clean
+
+
+def manifest(args, gpt):
+    result = {'disk_bytes': args.disk_bytes, 'gpt': gpt, 'fs_uuid': args.fs_uuid, 'images': {}}
+    for image in IMAGES:
+        print(f'Checking {image}')
+        path = Path(image)
+        require(path.is_file() and not path.is_symlink(), f'expected a regular file: {image}')
+        with path.open('rb') as stream:
+            digest = hashlib.file_digest(stream, 'sha256').hexdigest()
+        result['images'][image] = {'bytes': path.stat().st_size, 'sha256': digest}
+    require(Path('esp.img').stat().st_size == args.esp_bytes, 'wrong ESP image size')
+    return result
+
+
+def images(action, args, gpt, devices, work):
+    esp, root, _ = devices
+    source = output('findmnt', '-nro', 'SOURCE', '--mountpoint', args.mount)
+    dm_uuid = Path('/sys/class/block') / Path(source).resolve(strict=True).name / 'dm/uuid'
+    require(output('lsblk', '-dnro', 'TYPE', source) == 'crypt' and
+            dm_uuid.read_text().startswith('CRYPT-LUKS'),
+            'mount the unlocked LUKS backup filesystem here first')
+    directory = args.mount.resolve(strict=True) / 'fde-backup'
+    if action == 'backup' and not args.verify:
+        require(probe(esp, 'TYPE') == 'vfat', 'expected a FAT ESP')
+        size, used, clean = filesystem(root, args)
+        require(clean and size == args.root_bytes, 'backup needs the clean original full-size ext4 filesystem')
+        # Allow for the block bitmap, checksums, filesystem overhead and the GPT.
+        needed = args.esp_bytes + used + size // 100 + 16 * MIB
+        available = shutil.disk_usage(args.mount).free
+        require(available >= needed, f'backup needs {needed} bytes; only {available} available')
+        directory.mkdir(mode=0o700)
+        os.chdir(directory)
+        run('sgdisk', '--backup=gpt.bin', args.disk)
+        run('dd', f'if={esp}', 'of=esp.img', 'bs=4M', 'conv=fsync', 'status=progress')
+        run('cmp', 'esp.img', esp)
+        run('partclone.ext4', '-c', '-s', root, '-o', 'root.partclone', '-L', work / 'clone.log')
+        with open('manifest.json', 'x') as stream:
+            json.dump(manifest(args, gpt), stream, indent=2)
+        run('sync', '-f', '.')
+
+    require(not directory.is_symlink(), 'unexpected backup directory symlink')
+    os.chdir(directory)
+    with open('manifest.json') as stream:
+        require(json.load(stream) == manifest(args, gpt), 'backup manifest mismatch')
+    run('partclone.chkimg', '-s', 'root.partclone', '-L', work / 'check.log')
+    # Prove what sgdisk will write before it gets anywhere near the disk.
+    with tempfile.NamedTemporaryFile(dir=work) as staged:
+        staged.truncate(args.disk_bytes)
+        run('sgdisk', '--load-backup=gpt.bin', staged.name)
+        require(table(staged.name) == gpt, 'backup GPT does not match the original disk')
+    print('Backup verified.')
+    if action == 'restore':
+        print('Restoring the original disk to PLAINTEXT. All later changes will be lost.')
+        require(preflight(args) == (gpt, devices), 'disk changed during verification')
+        run('sgdisk', '--load-backup=gpt.bin', args.disk)
+        run('blockdev', '--rereadpt', args.disk)
+        require(preflight(args) == (gpt, devices), 'restored GPT mismatch')
+        run('dd', 'if=esp.img', f'of={esp}', 'bs=4M', 'conv=fsync', 'status=progress')
+        run('cmp', 'esp.img', esp)
+        # Partclone restores only allocated blocks. Don't leave a stale LUKS
+        # header or stale data in the rest of the plaintext filesystem.
+        idle(root)
+        # blkdiscard refuses a recognized filesystem. Remove signatures only
+        # on the explicitly confirmed restore target, never on swap.
+        run('wipefs', '--all', root)
+        run('blkdiscard', '--zeroout', root)
+        run('partclone.ext4', '-r', '-s', 'root.partclone', '-O', root, '-L', work / 'restore.log')
+        run('sync')
+        require(filesystem(root, args)[0] == args.root_bytes, 'restored filesystem size mismatch')
+        run('e2fsck', '-fn', root)
+        print('Restored. Root is now PLAINTEXT.')
+
+
+def luks_state(root, args, luks_uuid):
+    require(probe(root, 'TYPE') == 'crypto_LUKS' and probe(root, 'UUID') == luks_uuid,
+            f'not the expected LUKS volume {luks_uuid}')
+    dump = json.loads(output('cryptsetup', 'luksDump', '--type', 'luks2', '--dump-json-metadata', root))
+    mandatory = dump['config'].get('requirements', {}).get('mandatory', [])
+    segments = list(dump['segments'].values())
+    jobs = [slot for slot in dump['keyslots'].values() if slot['type'] == 'reencrypt']
+    if not mandatory:
+        require(not jobs and len(segments) == 1 and segments[0]['type'] == 'crypt'
+                and int(segments[0]['offset']) == SHIFT and segments[0]['size'] == 'dynamic'
+                and not segments[0].get('flags'), 'unexpected final LUKS layout')
+        return 'encrypted'
+    moved = [s for s in segments if 'backup-moved-segment' in s.get('flags', [])]
+    require(mandatory == ['online-reencrypt-v2'] and len(jobs) == 1
+            and jobs[0]['mode'] == 'encrypt' and jobs[0]['direction'] == 'backward'
+            and jobs[0]['area']['type'] == 'datashift' and int(jobs[0]['area']['shift_size']) == SHIFT
+            and len(moved) == 1 and moved[0]['type'] == 'linear'
+            and int(moved[0]['offset']) == args.root_bytes - SHIFT and int(moved[0]['size']) == SHIFT,
+            'unrecognized reencryption operation; do not start over')
+    return 'pending'
+
+
+def crypt(*command):
+    # libcryptsetup logs wipe failure but can still return success. Watch
+    # both streams on repair too: recovery may finish the very last chunk.
+    print('+ cryptsetup', *command)
+    started = time.monotonic()
+    with subprocess.Popen(['cryptsetup', *command], stderr=subprocess.STDOUT, stdout=subprocess.PIPE) as process:
+        messages = bytearray()
+        for chunk in iter(lambda: process.stdout.read1(4096), b''):
+            sys.stdout.buffer.write(chunk)
+            messages.extend(chunk)
+        status = process.wait()
+    print(f'cryptsetup {command[0]}: {time.monotonic() - started:.2f}s')
+    require(b'Failed to wipe unused data device area.' not in messages, 'cryptsetup failed to wipe the plaintext copy')
+    if status and b'Device requires reencryption recovery. Run repair first.' in messages:
+        return 'crashed'
+    require(status == 0, f'cryptsetup {command[0]} exited {status}; inspect the log before rerunning')
+    return 'success'
+
+
+def check_tail(root, size):
+    # cryptsetup 2.8.8 moves the first 16 MiB to the last 16 MiB for a 32M
+    # reduction, then uses CRYPT_WIPE_RANDOM, not zeros. Compare every sector
+    # against its original via the mapping *before* fsck or growth changes it.
+    print('Checking the entire temporary plaintext area against the decrypted prefix.')
+    minimum = 256
+    with open(root, 'rb') as raw, open(MAPPING, 'rb') as clear:
+        raw.seek(size - SHIFT)
+        for index in range(SHIFT // 512):
+            sector = raw.read(512)
+            original = clear.read(512)
+            # Random sectors normally have about 221 distinct byte values.
+            # Also reject obvious partial/blank wipes, not just exact copies.
+            minimum = min(minimum, len(set(sector)))
+            require(len(sector) == len(original) == 512 and sector != original and minimum > 128,
+                    f'unwiped or unreadable data-shift sector {index}; do not boot')
+    print(f'No matching sectors; minimum distinct byte values per 512-byte sector: {minimum}.')
+
+
+def fsck(device):
+    # tee is not a terminal. Allow e2fsck only its safe automatic repairs;
+    # after a correction the second forced pass must return clean.
+    command = ('e2fsck', '-f', '-p', device)
+    print('+', *command)
+    status = subprocess.run(command).returncode
+    if status == 1:
+        run(*command)
+    else:
+        require(status == 0, f'e2fsck exited {status} on {device}; inspect before continuing')
+
+
+def encrypt(args, devices, work):
+    _, root, swap = devices
+    # Bind subsequent runs to this conversion without a state file on the
+    # volatile installer. The UUID identifies the container, not a key.
+    luks_uuid = str(uuid.uuid5(uuid.UUID(args.root_partuuid), args.fs_uuid))
+    target = args.root_bytes - 64 * MIB
+    require(target > 0 and target % 4096 == 0, 'unsupported root size')
+    if probe(root, 'TYPE') == 'ext4':
+        size, _, _ = filesystem(root, args)
+        require(size in (args.root_bytes, target), 'unexpected plaintext size; do not shrink again')
+        fsck(root)
+        size, used, clean = filesystem(root, args)
+        require(clean and used < target and size in (args.root_bytes, target),
+                'after fsck, expected a clean filesystem that fits the shrink target')
+        if size == args.root_bytes:
+            run('resize2fs', root, f'{target // 1024}K')
+            fsck(root)
+        size, _, clean = filesystem(root, args)
+        require(size == target and clean, 'ext4 did not shrink cleanly to the requested size')
+        idle(root)
+        require(crypt('reencrypt', '--encrypt', '--type', 'luks2', '--reduce-device-size', '32M',
+                      '--uuid', luks_uuid, root) == 'success', 'initial encryption stopped')
+    elif luks_state(root, args, luks_uuid) == 'pending':
+        header = work / 'before-resume.luks'
+        run('cryptsetup', 'luksHeaderBackup', root, '--header-backup-file', header)
+        run('sync', header)
+        if crypt('reencrypt', '--resume-only', root) == 'crashed':
+            require(crypt('repair', root) == 'success', 'recovery failed')
+            if luks_state(root, args, luks_uuid) == 'pending':
+                require(crypt('reencrypt', '--resume-only', root) == 'success', 'resume after repair failed')
+
+    require(luks_state(root, args, luks_uuid) == 'encrypted', 'reencryption still required; rerun to resume')
+    run('cryptsetup', 'open', '--type', 'luks2', root, 'root')
+    try:
+        capacity = int(output('blockdev', '--getsize64', MAPPING))
+        require(capacity == args.root_bytes - SHIFT, 'unexpected mapped size')
+        check_tail(root, args.root_bytes)
+        size, _, clean = filesystem(MAPPING, args)
+        require(target <= size <= capacity, 'unexpected encrypted filesystem size')
+        if size < capacity or not clean:
+            fsck(MAPPING)
+            if filesystem(MAPPING, args)[0] < capacity:
+                run('resize2fs', MAPPING)
+                fsck(MAPPING)
+        size, _, clean = filesystem(MAPPING, args)
+        require(size == capacity and clean, 'filesystem not clean and full-size after grow')
+    finally:
+        run('cryptsetup', 'close', 'root')
+    require(preflight(args)[1] == devices, 'devices changed during conversion')
+    # Never discard an active mapping. A repeat run on a finished disk must
+    # not rewrite swap just to report success.
+    zero = ['cmp', '-s', '-n', str(args.swap_bytes), swap, '/dev/zero']
+    status = subprocess.run(zero).returncode
+    require(status in (0, 1), 'could not read swap')
+    if status == 1:
+        idle(swap)
+        run('blkdiscard', '--zeroout', swap)
+        run(*zero)
+    print('Done. Root encrypted and checked; old swap zeroed.')
+
+
+def main():
+    action, work = sys.argv[1], Path(sys.argv[2])
+    args = arguments(action)
+    gpt, devices = preflight(args)
+    if action == 'encrypt':
+        os.chdir(work)
+        encrypt(args, devices, work)
+    else:
+        images(action, args, gpt, devices, work)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
+        sys.exit(f'STOP: {error}')
