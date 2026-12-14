@@ -133,6 +133,7 @@ jobs:
           # or the paths arrive concatenated onto one unreadable line.
           nix eval --raw '.#checks.x86_64-linux.fingerprint-pam.drvPath'; echo
           nix eval --raw '.#checks.x86_64-linux.printing-on-demand.drvPath'; echo
+          nix eval --raw '.#checks.x86_64-linux.encrypted-dns.drvPath'; echo
 
       # Two commands, and the split is the structural guarantee that this check
       # actually RUNS rather than being substituted:
@@ -199,6 +200,16 @@ jobs:
         run: |
           set -euo pipefail
           drv=$(nix eval --raw '.#checks.x86_64-linux.printing-on-demand.drvPath')
+          nix-store --query --references "$drv" | xargs -r nix-store --realise
+          nix build -L --no-link --no-substitute "$drv^*"
+
+      # Same two-command form and the same guard: independent of the other checks,
+      # dependent only on the toolchain.
+      - name: checks.encrypted-dns
+        if: ${{ !cancelled() && steps.install-nix.conclusion == 'success' }}
+        run: |
+          set -euo pipefail
+          drv=$(nix eval --raw '.#checks.x86_64-linux.encrypted-dns.drvPath')
           nix-store --query --references "$drv" | xargs -r nix-store --realise
           nix build -L --no-link --no-substitute "$drv^*"
 
