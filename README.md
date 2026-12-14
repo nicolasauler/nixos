@@ -615,7 +615,7 @@ Two jobs, and only one of them gates a merge.
 | job | required | needs KVM | what it does |
 |---|---|---|---|
 | `Host evaluation` | **yes** | no | evaluates `notebook`, `precision` and `precision-printing` toplevels |
-| `NixOS VM checks` | no | yes | builds and boots `checks.fingerprint-pam`, `checks.printing-on-demand` |
+| `NixOS VM checks` | no | yes | boots `fingerprint-pam`, `printing-on-demand`, `encrypted-dns`, `fde-restore`, `fde-encrypt` and `fde-refusals` |
 
 `desktop` is absent from `Host evaluation` because it imports a private
 `certus-infra` module, so a public runner cannot evaluate it. That is tracked as
@@ -639,6 +639,82 @@ or hash in a fixed-output derivation evaluates fine. Realising `system.checks` w
 tried to close this and reverted — warm it took 9s, cold it compiled Hyprland for 17
 minutes and hit the timeout.
 
+### Disk encryption tooling
+
+`nix build .#rescue-iso` makes an offline installer with a Brazilian keyboard
+and instructions in `/root/README`. The following commands default to
+precision's original GPT, partition sizes and identifiers (`--help` lists the
+overrides). Run them as root from rescue media, with the entire internal
+disk idle. Don't run other disk tools alongside them.
+
+- `fde-backup /mnt` saves the GPT, ESP and allocated ext4 blocks on a mounted,
+  unlocked LUKS drive, then checks the image, sizes and SHA-256 manifest.
+  Use **ext4 with an internal journal** on a single full-length
+  `aes-xts-plain64` mapping, with no pending reencryption or key rotation.
+  An external journal can expose file data outside encryption. Keep all three
+  images and `manifest.json` directly on this filesystem, not behind links or
+  mounts from another drive.
+  Reconnect, unlock and mount the drive again; run `fde-backup --verify /mnt`.
+- `fde-encrypt` shrinks ext4, encrypts in place, checks the temporary copy was
+  wiped, grows and checks ext4, and zeroes old swap. Only run it with a verified
+  backup and a boot entry prepared for `/dev/mapper/root`. Write down that
+  generation number. **Keep the USB stick first in the BIOS boot order for
+  the entire conversion**, so any restart, even after a power cut, boots rescue.
+  After interruption, rerun `fde-encrypt` there. **Until it succeeds, never boot
+  the installed system or run `cryptsetup open` on root, not even read-only.**
+  Automatic recovery can bypass the fingerprint check and overwrite good data.
+  On a fingerprint mismatch, interrupted final wipe, mixed signatures or dirty
+  plaintext, **do not repair or retry**: restore the verified backup.
+  Only after `fde-encrypt` reports completion, put the internal disk first
+  again or perform boot repair if needed. If boot counting selects an older
+  generation after three failed boots, pick the encryption-day generation by
+  hand: the older ones cannot open the encrypted root.
+  Logs and pre-repair headers in `/run` are private and disappear at reboot.
+  Treat these files like the backup.
+- `fde-restore --confirm-plaintext /mnt` overwrites the original disk and
+  **returns root to plaintext**, losing changes since backup. It requires the
+  original disk and partition layout to remain identifiable.
+
+`nix build -L .#checks.x86_64-linux.fde-restore` boots a restored raw partition;
+`fde-encrypt` checks encryption, bootloader rescue with `nixos-enter`, and
+passphrase boot. `fde-refusals` checks that unsafe layouts, filesystem
+errors and failed wipes stop the operation. Two longer checks run locally:
+`fde-interruptions` tests Ctrl+C and cuts power during shrink, encryption
+(including a short penultimate chunk and the last chunk), final wipe, repair and
+filesystem growth; `fde-tpm` tests PCR 7, forgotten-PIN
+rescue, recovery key and passphrase fallback, and re-enrolment. Only
+disposable test inputs go into these VMs. None changes a host configuration.
+
+**After TPM enrolment:** a wrong PIN prompts again. Repeated guesses can lock
+the TPM temporarily; the passphrase still works. Don't guess until lockout.
+A firmware or dbx update that changes PCR 7 can cause two PIN prompts before
+the passphrase or recovery-key prompt. After a known change, boot with either
+independent key, check Secure Boot is still enabled (`bootctl status`), then
+re-enrol. Don't re-enrol after an unexplained mismatch.
+
+**Forgotten PIN:** the rescue USB is unsigned. If Secure Boot is on, use the
+BIOS password to turn it off temporarily. Boot the USB, become root, check
+the partition in `lsblk -o NAME,PARTUUID` and leave it unmounted. Verify the
+passphrase or recovery key *before* removing only the TPM slots: the wipe
+command alone doesn't check that you know another key.
+
+```sh
+dev=/dev/disk/by-partuuid/28407dda-619e-4aa0-9a0b-388725f551b8
+cryptsetup open --test-passphrase --disable-external-tokens "$dev" &&
+  systemd-cryptenroll "$dev" --wipe-slot=tpm2
+```
+
+Remove the USB, restore Secure Boot in the BIOS **before** booting the installed
+system, then unlock with the passphrase or recovery key. To re-enrol with a new
+PIN after rescue, or replace an outdated PCR policy after a known update:
+
+```sh
+sudo systemd-cryptenroll /dev/disk/by-partuuid/28407dda-619e-4aa0-9a0b-388725f551b8 \
+  --wipe-slot=tpm2 --tpm2-device=auto --tpm2-pcrs=7 --tpm2-with-pin=yes
+```
+
+Test the new PIN on reboot and refresh the encrypted off-disk header backup.
+
 ### Checks
 
 ```
@@ -647,7 +723,7 @@ nix build .#checks.x86_64-linux.printing-on-demand       # public inputs only
 nix build .#checks.x86_64-linux.hyprland-session         # public inputs, local only
 ```
 
-All three boot real VMs and need `/dev/kvm`. `fingerprint-pam` takes about a minute
+All VM checks need `/dev/kvm`. `fingerprint-pam` takes about a minute
 warm; `printing-on-demand` waits out cupsd's idle timeout and takes nearly three.
 `fingerprint-pam` proves, against libfprint's virtual reader, that `polkit-1`
 accepts a fingerprint on its own and is the only PAM service that consults the
@@ -680,7 +756,7 @@ its URL and signing key there too. `nix config show` shows the effective setting
 new Nix commands read the corrected user file without a rebuild.
 
 Pull needs nothing: it is armed by the devShell. Push happens from CI on merged
-code. If you ever need to push by hand, push only the two public checks' drivers
+code. If you ever need to push by hand, push only the public CI checks' drivers
 (`.driver`, as in `flake.nix`), never the checks themselves, and read `flake.nix`
 first.
 

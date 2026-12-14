@@ -65,9 +65,9 @@ jobs:
       # Pull + push our own cache. cachix-action registers a nix post-build-hook
       # and pushes every path this job BUILDS, which drives both settings below.
       #
-      #   SAFE TODAY, but by VALUE not by structure. This job builds exactly three
-      #   checks: `checks.fingerprint-pam`, `checks.printing-on-demand` and
-      #   `checks.encrypted-dns`. The fingerprint node imports only
+      #   SAFE TODAY, but by VALUE not by structure. This job also runs
+      #   fde-restore, fde-encrypt and fde-refusals: disks and keys are disposable
+      #   fixtures, with no host configuration. The fingerprint node imports only
       #   ./modules/services/fingerprint.nix, and its one user has no password at
       #   all. The printing nodes are that shape again: only
       #   ./modules/services/printing.nix and a simulated printer that takes jobs
@@ -137,6 +137,9 @@ jobs:
           nix eval --raw '.#checks.x86_64-linux.fingerprint-pam.drvPath'; echo
           nix eval --raw '.#checks.x86_64-linux.printing-on-demand.drvPath'; echo
           nix eval --raw '.#checks.x86_64-linux.encrypted-dns.drvPath'; echo
+          nix eval --raw '.#checks.x86_64-linux.fde-restore.drvPath'; echo
+          nix eval --raw '.#checks.x86_64-linux.fde-encrypt.drvPath'; echo
+          nix eval --raw '.#checks.x86_64-linux.fde-refusals.drvPath'; echo
 
       # Two commands, and the split is the structural guarantee that this check
       # actually RUNS rather than being substituted:
@@ -213,6 +216,31 @@ jobs:
         run: |
           set -euo pipefail
           drv=$(nix eval --raw '.#checks.x86_64-linux.encrypted-dns.drvPath')
+          nix-store --query --references "$drv" | xargs -r nix-store --realise
+          nix build -L --no-link --no-substitute "$drv^*"
+
+      # Keep the longer power-cut and virtual TPM sequences local.
+      - name: checks.fde-restore
+        if: ${{ !cancelled() && steps.install-nix.conclusion == 'success' }}
+        run: |
+          set -euo pipefail
+          drv=$(nix eval --raw '.#checks.x86_64-linux.fde-restore.drvPath')
+          nix-store --query --references "$drv" | xargs -r nix-store --realise
+          nix build -L --no-link --no-substitute "$drv^*"
+
+      - name: checks.fde-encrypt
+        if: ${{ !cancelled() && steps.install-nix.conclusion == 'success' }}
+        run: |
+          set -euo pipefail
+          drv=$(nix eval --raw '.#checks.x86_64-linux.fde-encrypt.drvPath')
+          nix-store --query --references "$drv" | xargs -r nix-store --realise
+          nix build -L --no-link --no-substitute "$drv^*"
+
+      - name: checks.fde-refusals
+        if: ${{ !cancelled() && steps.install-nix.conclusion == 'success' }}
+        run: |
+          set -euo pipefail
+          drv=$(nix eval --raw '.#checks.x86_64-linux.fde-refusals.drvPath')
           nix-store --query --references "$drv" | xargs -r nix-store --realise
           nix build -L --no-link --no-substitute "$drv^*"
 
