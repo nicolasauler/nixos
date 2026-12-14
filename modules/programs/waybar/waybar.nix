@@ -35,21 +35,25 @@ in {
     # is Alexays/Waybar#5408). Upstream 0.16.0 reconnects on its own; moving to it
     # means rebasing those two fixes first. Built locally with nixpkgs' recipe,
     # which is for 0.16.0: this drops the meson options 0.15.0 lacks (wwan, mango,
-    # umbriel) and cava, whose libcava this source's wrap names at another version
-    # (no module here uses cava).
-    package = (pkgs.waybar.override {cavaSupport = false;}).overrideAttrs (old: {
-      version = "0.15.0";
-      src = pkgs.fetchFromGitHub {
-        owner = "nicolasauler";
-        repo = "Waybar";
-        rev = "50ddcc8e485970c499651ad671de79563afaf43b";
-        hash = "sha256-eTi8wL/NQz7zqtAQJB4AEcR5mUekIMcfxMZQ0feBda8=";
-      };
-      mesonFlags =
-        builtins.filter
-        (flag: !(lib.any (option: lib.hasPrefix "-D${option}=" flag) ["wwan" "mango" "umbriel"]))
-        old.mesonFlags;
-    });
+    # umbriel), ModemManager (for wwan) and cava, whose libcava this source's wrap
+    # names at another version (no module here uses cava).
+    package =
+      (pkgs.waybar.override {
+        cavaSupport = false;
+        wwanSupport = false;
+      }).overrideAttrs (old: {
+        version = "0.15.0";
+        src = pkgs.fetchFromGitHub {
+          owner = "nicolasauler";
+          repo = "Waybar";
+          rev = "50ddcc8e485970c499651ad671de79563afaf43b";
+          hash = "sha256-eTi8wL/NQz7zqtAQJB4AEcR5mUekIMcfxMZQ0feBda8=";
+        };
+        mesonFlags =
+          builtins.filter
+          (flag: !(lib.any (option: lib.hasPrefix "-D${option}=" flag) ["wwan" "mango" "umbriel"]))
+          old.mesonFlags;
+      });
     style =
       ''
         @define-color bar-bg #${palette.base00};
