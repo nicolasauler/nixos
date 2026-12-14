@@ -63,16 +63,19 @@ Only tty1 starts Hyprland, and only when no Hyprland of yours is already running
 so a broken session never locks you out. `start-hyprland` by hand still works
 from any of them.
 
-`start-hyprland` is Hyprland's own launcher: it restarts Hyprland in safe mode
-if it crashes. Home Manager owns the session target: its startup hook imports
-the environment into D-Bus and systemd, then starts `hyprland-session.target`.
-The target pulls in `graphical-session.target` and the session services (the
-polkit agent everywhere, hypridle and cliphist on desktop and precision, talkd
-and the foot pedal on precision). Its shutdown hook stops the target.
-`HYPRLAND_NO_SD_TARGET=1` disables Hyprland's competing target lifecycle, including
-for manual launches. Hyprland's own asynchronous import/start could otherwise
-skip hypridle before `WAYLAND_DISPLAY` was imported. HM's default stop-then-start
-is replaced by start only: no session restart at login. There is no display
+`start-hyprland` is Hyprland's own launcher: after a crash it restarts Hyprland
+in safe mode, locked if the screen was locked (`lockedCrash`). Safe mode uses
+Hyprland's own target management because it bypasses the Home Manager config.
+We leave that native behavior enabled, as on main before this change.
+
+Normal sessions retain Home Manager's default systemd integration: import the
+environment, then stop and start `hyprland-session.target`. That rechecks
+hypridle's `WAYLAND_DISPLAY` condition after import even if Hyprland's native
+target start won its asynchronous import/start race. The trade-off is one
+session-service restart at login, not removal of duplicate startup. The target
+pulls in `graphical-session.target` and its services (the polkit agent everywhere,
+hypridle and cliphist on desktop and precision, talkd and the foot pedal on
+precision). Shutdown hooks stop the target on normal exit. There is no display
 manager and no UWSM.
 
 `nix build .#checks.x86_64-linux.hyprland-session` boots a VM that logs in on
@@ -655,8 +658,9 @@ on-demand settings reverted as the control.
 `hyprland-session` first logs in on tty2 with tty1 held back and proves it is a
 usable shell without a compositor. It then starts real Hyprland sessions on tty1
 under Mesa's software renderer. Test-only wrappers hold back both environment
-imports: the targets and hypridle must stay inactive until HM's import is
-released, then start once even while Hyprland's own import remains blocked.
+imports so the native target starts before hypridle's environment is ready.
+Releasing HM's import must recover hypridle with `WAYLAND_DISPLAY` in its process
+environment even while Hyprland's own import remains blocked.
 Quitting Hyprland must stop the session and hypridle. CI doesn't run it: the
 flake's Hyprland is in no cache CI reads, and building it cold takes most of the
 job's 30 minutes.

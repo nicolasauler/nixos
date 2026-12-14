@@ -3,25 +3,22 @@
 # Logging in on tty1 starts Hyprland; every other TTY stays a plain shell, so a
 # broken session never locks you out (Ctrl+Alt+F2, log in, fix, switch).
 #
-# Home Manager owns the session target: its hook imports the environment before
-# starting it. Hyprland's built-in import and target start race each other, which
-# can skip hypridle's WAYLAND_DISPLAY condition and leave idle locking disabled.
+# Keep HM's default import → stop → start: Hyprland's native import and target
+# start race, so the restart rechecks hypridle's WAYLAND_DISPLAY condition after
+# import. Keep native target management too: safe mode bypasses HM's Lua config.
 {
   config,
   lib,
   ...
 }: {
-  # Apply to manual starts from other TTYs too, not just the tty1 auto-start.
-  # With this set Hyprland neither starts nor stops the session target.
-  home.sessionVariables.HYPRLAND_NO_SD_TARGET = "1";
   # ~/.bashrc runs too late for the compositor and services it launches.
   home.sessionPath = ["$HOME/.local/bin"];
 
   wayland.windowManager.hyprland.systemd = {
     enable = true;
-    # HM chains these after dbus-update-activation-environment with &&.
-    # Never stop a freshly started graphical session just to start it again.
-    extraCommands = ["systemctl --user start hyprland-session.target"];
+    # Accept one service restart at login to recover from an early native start.
+    # Do not override extraCommands or disable Hyprland's native target: the
+    # watchdog's safe-mode restart needs it when HM's hooks are not loaded.
     variables = [
       "DISPLAY"
       "WAYLAND_DISPLAY"

@@ -1,7 +1,7 @@
-# Real tty logins, one session lifecycle, and a deterministic import/start race.
-# Both import paths are held at test-only gates. Nothing may start the target
-# while HM's import is blocked; releasing it must start hypridle even while
-# Hyprland's own import is still blocked. No compositor rebuild or timing gamble.
+# Real tty logins and a deterministic import/start race. Both imports are held
+# at test-only gates: the native target starts before WAYLAND_DISPLAY is ready.
+# HM's default import → stop → start must recover hypridle while the native
+# import remains blocked. No compositor rebuild or timing gamble.
 #
 # The pinned compositor can crash in toolkit cleanup under software rendering.
 # Check target/service shutdown first, then terminate the login between cases.
@@ -138,13 +138,17 @@ in
                   "test -e /run/user/1000/compositor-import-waiting",
                   timeout=timedelta(seconds=20),
               )
-              # Both imports are blocked, but the compositor is alive. Starting
-              # a target now would permanently skip hypridle's env condition.
-              machine.sleep(1)
-              machine.fail("systemctl --user -M ${user}@ is-active hyprland-session.target")
-              machine.fail("systemctl --user -M ${user}@ is-active graphical-session.target")
+              # Native startup wins the race and skips hypridle. HM's default
+              # restart must recover it once the ordered import is released.
+              machine.wait_until_succeeds(
+                  "systemctl --user -M ${user}@ is-active hyprland-session.target graphical-session.target",
+                  timeout=timedelta(seconds=20),
+              )
+              machine.wait_until_succeeds(
+                  "test \"$(systemctl --user -M ${user}@ show -P ConditionResult hypridle.service)\" = no",
+                  timeout=timedelta(seconds=20),
+              )
               machine.fail("systemctl --user -M ${user}@ is-active hypridle.service")
-              assert manager_log("Reached target Hyprland compositor session") == 0
               machine.succeed("touch /run/user/1000/hm-import-release")
               machine.wait_until_succeeds(
                   "systemctl --user -M ${user}@ is-active hyprland-session.target graphical-session.target",
@@ -161,10 +165,10 @@ in
               environment = user_systemctl("show-environment")
               assert "WAYLAND_DISPLAY=" in environment, environment
               assert "/home/${user}/.local/bin" in environment, environment
+              pid = user_systemctl("show -P MainPID hypridle.service").strip()
+              process_env = machine.succeed(f"tr '\\0' '\\n' < /proc/{pid}/environ")
+              assert "WAYLAND_DISPLAY=" in process_env, process_env
               machine.succeed("touch /run/user/1000/compositor-import-release")
-              # Started once and never stopped: nothing restarted the session.
-              assert manager_log("Reached target Hyprland compositor session") == 1
-              assert manager_log("Stopped target Current graphical user session") == 0
 
           if n == ${toString sessions}:
               with subtest("tty2 does not start a second compositor"):
@@ -181,13 +185,17 @@ in
           with subtest(f"session {n}: quitting Hyprland stops graphical-session.target"):
               # Prevent autologin from racing the shutdown assertions.
               machine.succeed("rm /run/allow-tty1")
+              stops_before_exit = manager_log("Stopped target Current graphical user session")
               machine.succeed(f"kill -TERM $({hyprland})")
               machine.wait_until_succeeds(
                   "[ $(journalctl -b -o cat _PID=$(systemctl show -P MainPID user@1000.service)"
-                  " | grep -c '^Stopped hypridle') -ge 1 ]",
+                  f" | grep -c '^Stopped target Current graphical user session') -gt {stops_before_exit} ]",
                   timeout=timedelta(seconds=60),
               )
-              assert manager_log("Stopped target Current graphical user session") == 1
+              machine.wait_until_fails(
+                  "systemctl --user -M ${user}@ is-active graphical-session.target hypridle.service",
+                  timeout=timedelta(seconds=60),
+              )
               # Then end the login outright, for a fresh user manager next time
               # (see the top of this file).
               machine.succeed("loginctl terminate-user ${user}")
