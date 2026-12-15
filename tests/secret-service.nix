@@ -138,7 +138,7 @@ in
           items = collection(m, "Items")
           assert items.startswith("ao 1 "), f"the keyring lost its item: {items}"
           status, out = m.execute(lookup)
-          assert status != 0 and "${secret}" not in out, f"lookup on a locked keyring: {status}, {out!r}"
+          assert status == 1 and "${secret}" not in out, f"lookup on a locked keyring: {status}, {out!r}"
 
 
       def in_the_clear(m):
@@ -151,17 +151,17 @@ in
       machine.wait_for_unit("multi-user.target")
       stock.wait_for_unit("multi-user.target")
 
-      with subtest("an old gnome-keyring file keeps oo7 from starting"):
+      with subtest("an old gnome-keyring file, even a hidden one, keeps oo7 from starting"):
           # As the user: oo7 creates keyrings/v1 in that folder later.
           machine.succeed(
               "setpriv --reuid=${user} --regid=users --clear-groups "
-              "install -D -m 600 ${pkgs.oo7.src}/client/fixtures/plain.keyring ${keyrings}/plain.keyring"
+              "install -D -m 600 ${pkgs.oo7.src}/client/fixtures/plain.keyring ${keyrings}/.old.keyring"
           )
           machine.succeed("systemctl start user@1000.service")
           machine.wait_until_succeeds("systemctl --user -M ${user}@ is-failed oo7-daemon.service", timeout=60)
           logged(machine, "Not starting: oo7 would migrate")
           machine.succeed("test ! -e ${keyrings}/v1")
-          machine.succeed("rm ${keyrings}/plain.keyring")
+          machine.succeed("rm ${keyrings}/.old.keyring")
           machine.succeed("systemctl --user -M ${user}@ reset-failed oo7-daemon.service")
           stop_manager(machine)
 
@@ -169,15 +169,22 @@ in
           manager_without_login(machine)
           assert collection(machine, "Locked") == "b true", "a keyring is unlocked without a login"
           status, _ = machine.execute(f"printf %s ${secret} | {as_user(store)}")
-          assert status != 0, "a store succeeded without a login"
+          assert status == 1, f"a store without a login returned {status}"
           machine.succeed("test ! -e ${keyring}")
           stop_manager(machine)
 
       with subtest("a prompt can't give a keyring that holds nothing yet a password"):
           login(machine, "${first}")
+          retry(lambda _: collection(machine, "Locked") == "b false", timeout_seconds=60)
+          # Open but empty: a password change would give it any password.
+          machine.send_chars("oo7-cli change-secret\n")
+          logged(machine, "Refusing to change the password of Login: it holds nothing yet")
           # A daemon that starts without the login's password: the login keyring
           # holds nothing yet, so any password would open it.
           machine.succeed("systemctl --user -M ${user}@ restart oo7-daemon.service")
+          machine.send_chars("oo7-cli change-secret\n")
+          logged(machine, "Refusing to change the password of Login while it is locked")
+          blank_console(machine)
           machine.send_chars("oo7-cli unlock\n")
           prompts(machine, "but it is locked: ", 1)
           machine.send_chars("\n")
@@ -187,6 +194,12 @@ in
           machine.send_key("ctrl-c")
           logged(machine, "Refusing to unlock Login without a secret")
           logged(machine, "Refusing to unlock the empty keyring Login from a prompt")
+          # After a cancelled prompt, the next unlock asks again.
+          machine.wait_until_fails("pgrep -x oo7-cli", timeout=60)
+          blank_console(machine)
+          machine.send_chars("oo7-cli unlock\n")
+          prompts(machine, "but it is locked: ", 1)
+          machine.send_key("ctrl-c")
           assert collection(machine, "Locked") == "b true", "a prompt unlocked an empty keyring"
           machine.succeed("test ! -e ${keyring}")
           logout(machine)

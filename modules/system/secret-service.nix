@@ -4,6 +4,12 @@
 # encrypted with the login password. The tty login unlocks it through PAM, and
 # `passwd` re-encrypts it with the new password. It brings no SSH agent.
 #
+# Like every Secret Service, it trusts each program running as you: while the
+# keyring is unlocked, any of them can read every secret and rewrite the keyring
+# file. What this module guarantees is that nothing you are asked, in a dialog
+# or by oo7-cli, can leave the keyring in the clear or on another password: only
+# the login sets the password of a new login keyring.
+#
 # tests/secret-service.nix proves this. Its control node shows why the PAM
 # change below is needed.
 {
@@ -14,8 +20,9 @@
   # oo7 0.7.3 accepts any password for a keyring that holds nothing yet, and an
   # empty answer to any of its prompts makes it store in the clear. This daemon
   # refuses both: a prompt can't unlock a keyring without a secret or one that
-  # holds nothing yet, and can't create or re-encrypt one in the clear. Only the
-  # login sets the password of a new login keyring.
+  # holds nothing yet, and can't create or re-encrypt one in the clear. A
+  # password change needs the keyring open and holding something, and a
+  # cancelled unlock prompt is not handed out again.
   daemon = pkgs.oo7-server.overrideAttrs (old: {
     patches = (old.patches or []) ++ [./oo7-prompt-refusals.patch];
   });
@@ -23,16 +30,22 @@ in {
   services.oo7.enable = true;
   security.wrappers.oo7-daemon.source = lib.mkForce "${daemon}/libexec/oo7-daemon";
 
-  # At start, oo7 migrates gnome-keyring's keyrings from ~/.local/share/keyrings,
-  # and one that gnome-keyring kept for an empty password it migrates in the
-  # clear. Refuse to start while any is there; oo7's own are in keyrings/v1.
+  # At start, oo7 migrates gnome-keyring's keyrings (any *.keyring, hidden ones
+  # included) from the data directory's keyrings/, and one that gnome-keyring
+  # kept for an empty password it migrates in the clear. Refuse to start while
+  # any is there; oo7's own are in keyrings/v1. The directory is oo7's choice:
+  # XDG_DATA_HOME if absolute, else ~/.local/share.
   systemd.user.services.oo7-daemon.serviceConfig.ExecStartPre = "${pkgs.writeShellScript "oo7-no-legacy-keyrings" ''
-    for file in "''${XDG_DATA_HOME:-$HOME/.local/share}"/keyrings/*.keyring; do
-      if [ -e "$file" ]; then
-        echo "Not starting: oo7 would migrate $file, in the clear if it has no password. Move it out of that folder first." >&2
-        exit 1
-      fi
-    done
+    data="''${XDG_DATA_HOME:-}"
+    case "$data" in
+      /*) ;;
+      *) data="$HOME/.local/share" ;;
+    esac
+    found=$(${pkgs.findutils}/bin/find "$data/keyrings" -maxdepth 1 -name '*.keyring' -print -quit 2>/dev/null || true)
+    if [ -n "$found" ]; then
+      echo "Not starting: oo7 would migrate $found, in the clear if it has no password. Move it out of that folder first." >&2
+      exit 1
+    fi
   ''}";
 
   # nixpkgs' module hooks oo7 into `login` only; its master adds `passwd` too.
