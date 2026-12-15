@@ -131,29 +131,22 @@ jobs:
           pushFilter: 'test-run-'
           skipPush: ${{ github.event_name != 'push' }}
 
-      - name: Evaluate the public checks
-        run: |
-          set -euo pipefail
-          nix --version
-          # `nix eval --raw` prints no trailing newline, so these need one each
-          # or the paths arrive concatenated onto one unreadable line.
-          nix eval --raw '.#checks.x86_64-linux.fingerprint-pam.drvPath'; echo
-          nix eval --raw '.#checks.x86_64-linux.printing-on-demand.drvPath'; echo
-          nix eval --raw '.#checks.x86_64-linux.encrypted-dns.drvPath'; echo
-          nix eval --raw '.#checks.x86_64-linux.secret-service.drvPath'; echo
-          nix eval --raw '.#checks.x86_64-linux.fde-restore.drvPath'; echo
-          nix eval --raw '.#checks.x86_64-linux.fde-encrypt.drvPath'; echo
-          nix eval --raw '.#checks.x86_64-linux.fde-refusals.drvPath'; echo
-
-      # Two commands, and the split is the structural guarantee that this check
-      # actually RUNS rather than being substituted:
+      # All the public checks in one `nix build`, so their VMs run side by side.
+      # One step after another they took about 20 minutes, mostly waiting: run
+      # 49623834340 spent 362 s on secret-service (its patched oo7 compiled), 225 s
+      # on printing-on-demand, 212 s on fde-restore and 179 s on fde-encrypt.
+      # Three at a time: an fde VM takes 3 GiB and two cores, and the runner has
+      # 16 GiB and four.
       #
-      #   1. Realise the check derivation's DIRECT REFERENCES with substitution, so
+      # Still two commands, and the split is the structural guarantee that every
+      # check actually RUNS rather than being substituted:
+      #
+      #   1. Realise the check derivations' DIRECT REFERENCES with substitution, so
       #      the expensive inputs come from a cache instead of being rebuilt.
-      #   2. Realise the check itself with --no-substitute, so the VM boots and the
-      #      subtests execute even if a cached verdict exists for this closure.
+      #   2. Realise the checks themselves with --no-substitute, so the VMs boot and
+      #      the subtests execute even if a cached verdict exists for a closure.
       #
-      # It must be the drv's references, NOT just `.driver`. That was the first
+      # It must be the drvs' references, NOT just `.driver`. That was the first
       # attempt and it is wrong in a way that only bites once the cache is warm:
       # step 1 realises the driver's OUTPUT, and nix then fetches only that output's
       # RUNTIME closure — 789 paths, which contains bash but NOT stdenv-linux
@@ -166,21 +159,14 @@ jobs:
       # store drops it to exactly one derivation, which is how the cause was
       # isolated.
       #
-      # Guarded like the step below, for its reasons: without the condition, an
-      # evaluation error in printing-on-demand alone would fail the step above and
-      # skip this check too.
-      - name: checks.fingerprint-pam
-        if: ${{ !cancelled() && steps.install-nix.conclusion == 'success' }}
-        run: |
-          set -euo pipefail
-          drv=$(nix eval --raw '.#checks.x86_64-linux.fingerprint-pam.drvPath')
-          nix-store --query --references "$drv" | xargs -r nix-store --realise
-          nix build -L --no-link --no-substitute "$drv^*"
-
-      # Same two-command form, same reason. All the public checks live in this one
-      # job on purpose: the KVM guard above is a single gamble on a free runner,
-      # so splitting them into several jobs would roll that die again for no gain
-      # and make a red badge the common case.
+      # The checks stay independent of each other, as when each had its own step:
+      # one that fails to evaluate is reported and left out, and --keep-going
+      # builds every other check when one fails. The summary at the end names each
+      # check's result.
+      #
+      # All the public checks live in this one job on purpose: the KVM guard above
+      # is a single gamble on a free runner, so splitting them into several jobs
+      # would roll that die again for no gain and make a red badge the common case.
       #
       # How often it loses, measured rather than guessed (as of nixos-history#18,
       # 2026-09-01): 6 of the last 26 settled runs of this workflow ended red at
@@ -189,72 +175,52 @@ jobs:
       # FINAL conclusion, so reruns that eventually won are counted as successes.
       # nixos-history#18's head lost three consecutive attempts before passing.
       #
-      # The condition decouples this check from fingerprint-pam WITHOUT running it
-      # in a job that has no nix. Plain sequential steps would have let a
-      # fingerprint-pam regression abort the job and skip this check entirely,
-      # taking all signal from an unrelated test — the two are independent, and
-      # only the KVM gamble is shared. But `!cancelled()` alone was wrong: when the
-      # KVM guard fails, steps 4-7 are SKIPPED rather than failed, so the step here
-      # ran with no nix on PATH and produced a second red step reporting a check
-      # that never executed. Measured on run 33544209461, when this place held the
-      # since-removed nix-substitution-limit check: `Enable and verify KVM:
-      # failure`, install-nix `skipped`, and that step `failure`. That is actively
-      # misleading, because the standing advice for a red VM job is "look at
-      # whether step 3 failed, and if so nothing else ran".
+      # The condition requires the toolchain. `!cancelled()` alone was wrong: when
+      # the KVM guard fails, the steps after it are SKIPPED rather than failed, so a
+      # check step ran with no nix on PATH and produced a second red step reporting
+      # checks that never executed. Measured on run 33544209461: `Enable and verify
+      # KVM: failure`, install-nix `skipped`, and the check step `failure`. That is
+      # actively misleading, because the standing advice for a red VM job is "look
+      # at whether step 3 failed, and if so nothing else ran". `conclusion` is
+      # 'skipped' for a step that never ran, so this covers both the KVM loss and
+      # any earlier setup failure.
       #
-      # So: require the toolchain, not the sibling check. `conclusion` is 'skipped'
-      # for a step that never ran, so this covers both the KVM loss and any earlier
-      # setup failure, while still running when only `checks.fingerprint-pam` broke.
-      - name: checks.printing-on-demand
+      # The longer power-cut and virtual TPM sequences stay local.
+      - name: VM checks
         if: ${{ !cancelled() && steps.install-nix.conclusion == 'success' }}
         run: |
-          set -euo pipefail
-          drv=$(nix eval --raw '.#checks.x86_64-linux.printing-on-demand.drvPath')
-          nix-store --query --references "$drv" | xargs -r nix-store --realise
-          nix build -L --no-link --no-substitute "$drv^*"
-
-      # Same two-command form and the same guard: independent of the other checks,
-      # dependent only on the toolchain.
-      - name: checks.encrypted-dns
-        if: ${{ !cancelled() && steps.install-nix.conclusion == 'success' }}
-        run: |
-          set -euo pipefail
-          drv=$(nix eval --raw '.#checks.x86_64-linux.encrypted-dns.drvPath')
-          nix-store --query --references "$drv" | xargs -r nix-store --realise
-          nix build -L --no-link --no-substitute "$drv^*"
-
-      - name: checks.secret-service
-        if: ${{ !cancelled() && steps.install-nix.conclusion == 'success' }}
-        run: |
-          set -euo pipefail
-          drv=$(nix eval --raw '.#checks.x86_64-linux.secret-service.drvPath')
-          nix-store --query --references "$drv" | xargs -r nix-store --realise
-          nix build -L --no-link --no-substitute "$drv^*"
-
-      # Keep the longer power-cut and virtual TPM sequences local.
-      - name: checks.fde-restore
-        if: ${{ !cancelled() && steps.install-nix.conclusion == 'success' }}
-        run: |
-          set -euo pipefail
-          drv=$(nix eval --raw '.#checks.x86_64-linux.fde-restore.drvPath')
-          nix-store --query --references "$drv" | xargs -r nix-store --realise
-          nix build -L --no-link --no-substitute "$drv^*"
-
-      - name: checks.fde-encrypt
-        if: ${{ !cancelled() && steps.install-nix.conclusion == 'success' }}
-        run: |
-          set -euo pipefail
-          drv=$(nix eval --raw '.#checks.x86_64-linux.fde-encrypt.drvPath')
-          nix-store --query --references "$drv" | xargs -r nix-store --realise
-          nix build -L --no-link --no-substitute "$drv^*"
-
-      - name: checks.fde-refusals
-        if: ${{ !cancelled() && steps.install-nix.conclusion == 'success' }}
-        run: |
-          set -euo pipefail
-          drv=$(nix eval --raw '.#checks.x86_64-linux.fde-refusals.drvPath')
-          nix-store --query --references "$drv" | xargs -r nix-store --realise
-          nix build -L --no-link --no-substitute "$drv^*"
+          set -uo pipefail
+          nix --version
+          checks=(fingerprint-pam printing-on-demand encrypted-dns secret-service fde-restore fde-encrypt fde-refusals)
+          declare -A drv
+          failed=()
+          for check in "${checks[@]}"; do
+            if path=$(nix eval --raw ".#checks.x86_64-linux.$check.drvPath"); then
+              drv[$check]=$path
+              echo "checks.$check: $path"
+            else
+              echo "::error::checks.$check does not evaluate"
+              failed+=("$check")
+            fi
+          done
+          if [ "${#drv[@]}" -gt 0 ]; then
+            nix-store --query --references "${drv[@]}" | sort -u | xargs -r nix-store --realise >/dev/null || exit 1
+            installables=()
+            for path in "${drv[@]}"; do
+              installables+=("$path^*")
+            done
+            nix build -L --no-link --no-substitute --keep-going --max-jobs 3 "${installables[@]}"
+          fi
+          for check in "${checks[@]}"; do
+            [ -n "${drv[$check]:-}" ] || continue
+            if out=$(nix-store --query --outputs "${drv[$check]}") && [ -e "$out" ]; then
+              echo "passed: checks.$check"
+            else
+              echo "::error::checks.$check failed"
+              failed+=("$check")
+            fi
+          done
+          [ "${#failed[@]}" -eq 0 ]
 
   host-eval:
     name: Host evaluation

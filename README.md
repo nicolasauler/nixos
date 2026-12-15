@@ -660,6 +660,9 @@ Two jobs, and only one of them gates a merge.
 | `Host evaluation` | **yes** | no | evaluates `notebook`, `precision` and `precision-printing` toplevels |
 | `NixOS VM checks` | no | yes | boots `fingerprint-pam`, `printing-on-demand`, `encrypted-dns`, `secret-service`, `fde-restore`, `fde-encrypt` and `fde-refusals` |
 
+The VM checks run in one step, three at a time; its log ends with each check's
+result.
+
 `desktop` is absent from `Host evaluation` because it imports a private
 `certus-infra` module, so a public runner cannot evaluate it. That is tracked as
 real work, not an oversight; it needs a second deploy key, and an SSH host alias
