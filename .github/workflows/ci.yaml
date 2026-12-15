@@ -47,8 +47,8 @@ jobs:
           fi
           stat -c '%A %U:%G %n' /dev/kvm
 
-      # `id` so the check steps below can require that nix actually got
-      # installed. See the comment on `checks.printing-on-demand`.
+      # `id` so the VM checks step below can require that nix actually got
+      # installed. See the comment on that step.
       - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
         id: install-nix
         with:
@@ -135,8 +135,10 @@ jobs:
       # One step after another they took about 20 minutes, mostly waiting: run
       # 49623834340 spent 362 s on secret-service (its patched oo7 compiled), 225 s
       # on printing-on-demand, 212 s on fde-restore and 179 s on fde-encrypt.
-      # Three at a time: an fde VM takes 3 GiB and two cores, and the runner has
-      # 16 GiB and four.
+      # Three checks at a time, which can be more than three VMs: printing starts
+      # four 1-GiB nodes, DNS two 2-GiB ones, an fde check one of 3 GiB and two
+      # cores. The largest combination, printing + DNS + fde, asks 11 GiB of the
+      # runner's 16.
       #
       # Still two commands, and the split is the structural guarantee that every
       # check actually RUNS rather than being substituted:
@@ -160,9 +162,9 @@ jobs:
       # isolated.
       #
       # The checks stay independent of each other, as when each had its own step:
-      # one that fails to evaluate is reported and left out, and --keep-going
-      # builds every other check when one fails. The summary at the end names each
-      # check's result.
+      # one that fails to evaluate, or whose inputs fail to build, is reported and
+      # left out, and --keep-going builds every other check when one fails. The
+      # summary at the end names every check's result.
       #
       # All the public checks live in this one job on purpose: the KVM guard above
       # is a single gamble on a free runner, so splitting them into several jobs
@@ -189,38 +191,62 @@ jobs:
       - name: VM checks
         if: ${{ !cancelled() && steps.install-nix.conclusion == 'success' }}
         run: |
-          set -uo pipefail
+          set -euo pipefail
           nix --version
           checks=(fingerprint-pam printing-on-demand encrypted-dns secret-service fde-restore fde-encrypt fde-refusals)
-          declare -A drv
-          failed=()
+          declare -A drv=() result=()
           for check in "${checks[@]}"; do
             if path=$(nix eval --raw ".#checks.x86_64-linux.$check.drvPath"); then
               drv[$check]=$path
               echo "checks.$check: $path"
             else
-              echo "::error::checks.$check does not evaluate"
-              failed+=("$check")
+              result[$check]="does not evaluate"
             fi
           done
-          if [ "${#drv[@]}" -gt 0 ]; then
-            nix-store --query --references "${drv[@]}" | sort -u | xargs -r nix-store --realise >/dev/null || exit 1
-            installables=()
-            for path in "${drv[@]}"; do
-              installables+=("$path^*")
+          inputs() {
+            nix-store --query --references "$@" | sort -u | xargs -r nix-store --realise >/dev/null
+          }
+          ready=()
+          if [ "${#drv[@]}" -gt 0 ] && ! inputs "${drv[@]}"; then
+            # Find whose inputs fail, so that the other checks still run.
+            for check in "${checks[@]}"; do
+              [ -n "${drv[$check]:-}" ] || continue
+              if ! inputs "${drv[$check]}"; then
+                result[$check]="its inputs fail to build"
+                unset "drv[$check]"
+              fi
             done
-            nix build -L --no-link --no-substitute --keep-going --max-jobs 3 "${installables[@]}"
           fi
           for check in "${checks[@]}"; do
-            [ -n "${drv[$check]:-}" ] || continue
-            if out=$(nix-store --query --outputs "${drv[$check]}") && [ -e "$out" ]; then
-              echo "passed: checks.$check"
-            else
-              echo "::error::checks.$check failed"
-              failed+=("$check")
+            if [ -n "${drv[$check]:-}" ]; then
+              ready+=("${drv[$check]}^*")
             fi
           done
-          [ "${#failed[@]}" -eq 0 ]
+          build=0
+          if [ "${#ready[@]}" -gt 0 ]; then
+            nix build -L --no-link --no-substitute --keep-going --max-jobs 3 "${ready[@]}" || build=$?
+          fi
+          for check in "${checks[@]}"; do
+            if [ -n "${drv[$check]:-}" ]; then
+              result[$check]=failed
+              if outputs=$(nix-store --query --outputs "${drv[$check]}") && [ -n "$outputs" ]; then
+                mapfile -t paths <<<"$outputs"
+                if nix-store --check-validity "${paths[@]}" 2>/dev/null; then
+                  result[$check]=passed
+                fi
+              fi
+            fi
+          done
+          status=$build
+          for check in "${checks[@]}"; do
+            if [ "${result[$check]}" = passed ]; then
+              echo "passed: checks.$check"
+            else
+              echo "::error::checks.$check ${result[$check]}"
+              status=1
+            fi
+          done
+          exit "$status"
 
   host-eval:
     name: Host evaluation
