@@ -156,17 +156,18 @@ in
       machine.wait_for_unit("multi-user.target")
       stock.wait_for_unit("multi-user.target")
 
-      with subtest("an old gnome-keyring file, even a hidden one, keeps oo7 from starting"):
+      with subtest("an old gnome-keyring file, even hidden behind a symlinked folder, keeps oo7 from starting"):
           # As the user: oo7 creates keyrings/v1 in that folder later.
           machine.succeed(
-              "setpriv --reuid=${user} --regid=users --clear-groups "
-              "install -D -m 600 ${pkgs.oo7.src}/client/fixtures/plain.keyring ${keyrings}/.old.keyring"
+              "setpriv --reuid=${user} --regid=users --clear-groups sh -c '"
+              "install -D -m 600 ${pkgs.oo7.src}/client/fixtures/plain.keyring /home/${user}/elsewhere/.old.keyring"
+              " && mkdir -p $(dirname ${keyrings}) && ln -s /home/${user}/elsewhere ${keyrings}'"
           )
           machine.succeed("systemctl start user@1000.service")
           machine.wait_until_succeeds("systemctl --user -M ${user}@ is-failed oo7-daemon.service", timeout=60)
           logged(machine, "Not starting: oo7 would migrate")
-          machine.succeed("test ! -e ${keyrings}/v1")
-          machine.succeed("rm ${keyrings}/.old.keyring")
+          machine.succeed("test ! -e /home/${user}/elsewhere/v1")
+          machine.succeed("rm -r ${keyrings} /home/${user}/elsewhere")
           machine.succeed("systemctl --user -M ${user}@ reset-failed oo7-daemon.service")
           stop_manager(machine)
 

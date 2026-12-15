@@ -6,9 +6,13 @@
 #
 # Like every Secret Service, it trusts each program running as you: while the
 # keyring is unlocked, any of them can read every secret and rewrite the keyring
-# file. What this module guarantees is that nothing you are asked, in a dialog
-# or by oo7-cli, can leave the keyring in the clear or on another password: only
-# the login sets the password of a new login keyring.
+# file. What this module guarantees is that no answer to the daemon's prompts, in
+# a dialog or in oo7-cli's terminal, leaves the keyring in the clear, and that
+# only the login gives a new login keyring its password. Outside that: a
+# password you set on purpose (`oo7-cli change-secret` takes what you type),
+# oo7-cli's --keyring mode (it edits the file itself, past the daemon), and two
+# oo7 0.7.3 races (a secret stored while `passwd` re-encrypts can be lost; a
+# retry right after cancelling a dialog can wait for nothing).
 #
 # tests/secret-service.nix proves this. Its control node shows why the PAM
 # change below is needed.
@@ -34,14 +38,22 @@ in {
   # included) from the data directory's keyrings/, and one that gnome-keyring
   # kept for an empty password it migrates in the clear. Refuse to start while
   # any is there; oo7's own are in keyrings/v1. The directory is oo7's choice:
-  # XDG_DATA_HOME if absolute, else ~/.local/share.
+  # XDG_DATA_HOME if absolute, else ~/.local/share; like oo7, follow it when it
+  # is a symlink. A folder that can't be read stops the start too.
   systemd.user.services.oo7-daemon.serviceConfig.ExecStartPre = "${pkgs.writeShellScript "oo7-no-legacy-keyrings" ''
     data="''${XDG_DATA_HOME:-}"
     case "$data" in
       /*) ;;
       *) data="$HOME/.local/share" ;;
     esac
-    found=$(${pkgs.findutils}/bin/find "$data/keyrings" -maxdepth 1 -name '*.keyring' -print -quit 2>/dev/null || true)
+    dir="$data/keyrings"
+    if [ ! -e "$dir" ]; then
+      exit 0
+    fi
+    if ! found=$(${pkgs.findutils}/bin/find -H "$dir" -maxdepth 1 -name '*.keyring' -print -quit); then
+      echo "Not starting: cannot read $dir to look for gnome-keyring's keyrings." >&2
+      exit 1
+    fi
     if [ -n "$found" ]; then
       echo "Not starting: oo7 would migrate $found, in the clear if it has no password. Move it out of that folder first." >&2
       exit 1

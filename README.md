@@ -474,7 +474,15 @@ it refuses every answer, so log out and back in instead.
 
 Every program running as you can use the keyring while it is unlocked: read every
 secret, or rewrite the keyring file. The patch is about what you are asked, not about
-what such a program can do.
+what such a program can do. It doesn't cover:
+
+- a password you set on purpose: `oo7-cli change-secret` takes whatever you type, so
+  after a typo the next login can't unlock the keyring (run the recovery below again);
+- `oo7-cli`'s `--keyring` mode, which edits a keyring file itself, past the daemon:
+  don't point it at the login keyring;
+- two races in oo7 0.7.3. A secret a program stores while `passwd` re-encrypts the
+  keyring can be lost. A retry right after cancelling a dialog can wait for nothing:
+  `systemctl --user restart oo7-daemon`, then log out and back in.
 
 oo7 also refuses to start while gnome-keyring's old files (`*.keyring`, hidden ones
 included) are in `~/.local/share/keyrings`: it would migrate one kept for an empty
