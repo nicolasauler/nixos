@@ -463,17 +463,24 @@ password. It is not an SSH agent: Home Manager's ssh-agent keeps `SSH_AUTH_SOCK`
 It starts at your next login after switching to it. `oo7-cli list` prints every item
 with its secret.
 
-Nothing but your login unlocks it, and there is no unlock dialog on purpose. oo7
-accepts any password for a keyring that holds nothing yet, and an empty answer makes
-it store in the clear. While the keyring is locked (oo7 restarted, or a program locked
-it), programs get an error: log out and back in.
+oo7 is patched here. As released, it accepts any password for a keyring that holds
+nothing yet, and an empty answer to one of its prompts makes it store in the clear.
+Here a prompt only opens a keyring that already holds something, with that keyring's
+own password, and never stores in the clear; only your login gives a new keyring its
+password. While the keyring is locked (oo7 restarted, or a program locked it), a
+dialog asks for the password. For a keyring that holds nothing yet it refuses every
+answer: log out and back in instead.
+
+oo7 also refuses to start while gnome-keyring's old files (`*.keyring`) are in
+`~/.local/share/keyrings`: it would migrate one kept for an empty password in the
+clear. Move them out of that folder first.
 
 If the keyring no longer opens at login, it is still on your old password. That
-happens after `sudo passwd nic` (which doesn't know the old password), or after a
-`passwd` while oo7 wasn't running. Move it to your login password from a text console
-(Ctrl+Alt+F2, log in), where oo7 asks in the terminal: `oo7-cli unlock` asks for the
-old password, then `oo7-cli change-secret` for the new one. Under Hyprland the same
-commands fail, because there oo7 looks for an unlock dialog.
+happens after `sudo passwd nic` (which doesn't know the old password), after a
+`passwd` while oo7 wasn't running, or after changing an expired password at login.
+Run `oo7-cli unlock` and give the old password, then `oo7-cli change-secret` and give
+your login password. Under Hyprland both ask in a dialog, on a text console in the
+terminal.
 
 ## Printing on precision
 
@@ -757,11 +764,13 @@ driver and no queue, that no other host can reach CUPS or wake it, and that cups
 starts only when something prints and exits by itself afterwards, with the module's
 on-demand settings reverted as the control.
 
-`secret-service` proves that nothing creates or unlocks the keyring before the first
-login, that a password login on a tty unlocks it with no prompt, and that the keyring
-file never holds a stored secret in the clear. It also proves that without a login the
-keyring stays locked, and that a failed `passwd` leaves it on the old password while a
-successful one moves it to the new. Its control runs nixpkgs' own oo7 module with
+`secret-service` proves that an old gnome-keyring file keeps oo7 from starting, that
+nothing creates or unlocks the keyring before the first login, and that a prompt can
+neither give a new keyring a password nor store one in the clear. It also proves that a
+password login on a tty unlocks the keyring with no prompt, and that the keyring file
+never holds a stored secret in the clear. Without a login the keyring stays locked; a
+failed `passwd` leaves it on the old password, and a successful one moves it to the
+new. Its control runs nixpkgs' own oo7 module with
 `passwd` hooked in, as nixpkgs master does it. There, after `passwd`, the new password
 no longer unlocks the keyring, which is why the module changes the PAM stacks. The
 control then runs the recovery above.
