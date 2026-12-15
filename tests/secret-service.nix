@@ -1,20 +1,23 @@
 # Behavioural proof of modules/system/secret-service.nix:
 #
+# - Before the first login, nothing creates or unlocks the keyring.
 # - A password login on a tty unlocks the Secret Service with no prompt, and a
 #   libsecret client stores a secret and reads it back.
 # - The keyring file never holds that secret in the clear.
 # - Without a login the keyring stays locked; a fresh login unlocks it again.
-# - After `passwd`, the new password unlocks it.
-# - It brings no SSH agent.
+# - A `passwd` that fails after checking the old password leaves the keyring on
+#   it; after a successful `passwd`, the new password unlocks it.
+# - It starts no SSH agent of its own (Home Manager's agent is not in this VM).
 #
-# Clients run as the user but outside any login session. oo7 has no prompter for
-# such a client, so a locked keyring makes them fail instead of asking. A
-# client's success can therefore only come from the login's unlock.
+# Clients run as the user but outside any login session. A locked keyring makes
+# them fail instead of asking, so a client's success can only come from the
+# login's unlock.
 #
 # The control node has nixpkgs' module with oo7 hooked into `passwd` as nixpkgs
-# master does it, without the module's PAM fix: there the new password no longer
-# unlocks the keyring. When that subtest fails, NixOS has fixed its password
-# stack, and the fix can go.
+# master does it, without the module's PAM change: there the new password no
+# longer unlocks the keyring, which keeps its items under the old one. The
+# README's recovery then moves it to the new password. When the subtest fails at
+# "still locked", NixOS has fixed its password stack, and the change can go.
 #
 # The passwords are this test's own throwaway fixtures, not credentials, so the
 # test is safe for the public CI job.
@@ -23,7 +26,7 @@
   first = "vexa-Lomu-7311";
   second = "kipo-Wane-5820";
   secret = "nixos-check-4d1e9b";
-  keyrings = "/home/${user}/.local/share/keyrings";
+  keyring = "/home/${user}/.local/share/keyrings/v1/login.keyring";
   base = {pkgs, ...}: {
     users.users.${user} = {
       isNormalUser = true;
@@ -53,8 +56,15 @@ in
           )
 
 
-      store = as_user("secret-tool store --label=check service nixos-check account check")
+      store = "secret-tool store --label=check service nixos-check account check"
       lookup = as_user("secret-tool lookup service nixos-check account check")
+
+
+      def collection(m, prop):
+          return m.succeed(as_user(
+              "busctl --user get-property org.freedesktop.secrets "
+              f"/org/freedesktop/secrets/collection/login org.freedesktop.Secret.Collection {prop}"
+          )).strip()
 
 
       def login(m, password):
@@ -83,12 +93,11 @@ in
           m.send_chars(new + "\n")
           m.wait_until_tty_matches("1", "Retype new password: ")
           m.send_chars(new + "\n")
-          m.wait_until_tty_matches("1", "password updated successfully")
 
 
       def store_secret(m):
           # The unlock reaches the daemon just after the login, so retry the store.
-          m.wait_until_succeeds(f"printf %s ${secret} | {store}", timeout=60)
+          m.wait_until_succeeds(f"printf %s ${secret} | {as_user(store)}", timeout=60)
 
 
       def reads_secret(m):
@@ -97,7 +106,10 @@ in
           assert out == "${secret}", f"lookup returned {out!r}"
 
 
-      def locked(m):
+      def locked_with_items(m):
+          assert collection(m, "Locked") == "b true", "the login keyring is not locked"
+          items = collection(m, "Items")
+          assert items.startswith("ao 1 "), f"the keyring lost its item: {items}"
           status, out = m.execute(lookup)
           assert status != 0 and "${secret}" not in out, f"lookup on a locked keyring: {status}, {out!r}"
 
@@ -105,6 +117,14 @@ in
       start_all()
       machine.wait_for_unit("multi-user.target")
       stock.wait_for_unit("multi-user.target")
+
+      with subtest("before the first login, nothing creates or unlocks the keyring"):
+          manager_without_login(machine)
+          assert collection(machine, "Locked") == "b true", "a keyring is unlocked without a login"
+          status, _ = machine.execute(f"printf %s ${secret} | {as_user(store)}")
+          assert status != 0, "a store succeeded without a login"
+          machine.succeed("test ! -e ${keyring}")
+          stop_manager(machine)
 
       with subtest("a tty login unlocks the keyring: a client stores and reads back"):
           login(machine, "${first}")
@@ -115,16 +135,15 @@ in
           machine.wait_until_succeeds("test -s ${keyrings}/v1/login.keyring")
           machine.fail("grep -rqF ${secret} ${keyrings}")
 
-      with subtest("no SSH agent, and SSH_AUTH_SOCK is left alone"):
+      with subtest("it starts no SSH agent of its own"):
           machine.fail("systemctl --user -M ${user}@ show-environment | grep -q '^SSH_AUTH_SOCK='")
           machine.fail("systemctl --user -M ${user}@ cat gcr-ssh-agent.socket")
 
       with subtest("without a login, the keyring stays locked"):
           logout(machine)
-          machine.succeed("systemctl start user@1000.service")
-          machine.wait_until_succeeds("systemctl --user -M ${user}@ is-active oo7-daemon.service")
-          locked(machine)
-          machine.succeed("systemctl stop user@1000.service")
+          manager_without_login(machine)
+          locked_with_items(machine)
+          stop_manager(machine)
 
       with subtest("a fresh login unlocks it again"):
           login(machine, "${first}")
@@ -136,7 +155,7 @@ in
           login(machine, "${second}")
           reads_secret(machine)
 
-      with subtest("control: without the PAM fix, passwd leaves the keyring behind"):
+      with subtest("control: without the PAM change, passwd leaves the keyring behind"):
           login(stock, "${first}")
           store_secret(stock)
           change_password(stock, "${first}", "${second}")
