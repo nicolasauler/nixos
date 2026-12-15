@@ -22,6 +22,7 @@
     ../../modules/services/kanata-ek68.nix
     ../../modules/programs/steam.nix
     ../../modules/system/baseline.nix
+    ../../modules/programs/hyprland/portal.nix
     # every lookup over TLS to Quad9, containers' included
     ../../modules/system/encrypted-dns.nix
   ];
@@ -262,7 +263,7 @@
     enable = true;
     xwayland.enable = true;
     package = inputs.hyprland.packages.${pkgs.stdenv.hostPlatform.system}.hyprland;
-    portalPackage = inputs.hyprland.packages.${pkgs.stdenv.hostPlatform.system}.xdg-desktop-portal-hyprland;
+    # portalPackage: modules/programs/hyprland/portal.nix
   };
 
   # hyprlock cannot authenticate without its pam service (HM only installs the binary)
