@@ -1,0 +1,102 @@
+--- a/src/prompt/mod.rs
++++ b/src/prompt/mod.rs
+@@ -235,6 +235,34 @@
+             pending.get(collection.name()).cloned()
+         };
+ 
++        // A prompt never unlocks without a secret, nor a keyring that holds
++        // nothing yet: any secret validates an empty keyring and then becomes
++        // its password, and no secret stores it in the clear. Only the login
++        // sets that password.
++        if secret.is_none() {
++            tracing::warn!("Refusing to unlock {label} without a secret.");
++            return Ok(false);
++        }
++        if pending_migration.is_none() {
++            let keyring_guard = collection.keyring.read().await;
++            let empty = keyring_guard
++                .as_ref()
++                .unwrap()
++                .items()
++                .await
++                .map_err(|err| {
++                    custom_service_error(&format!("Failed to read the items of {label}: {err}."))
++                })?
++                .is_empty();
++            drop(keyring_guard);
++            if empty {
++                tracing::warn!(
++                    "Refusing to unlock the empty keyring {label} from a prompt; only the login sets its password."
++                );
++                return Ok(false);
++            }
++        }
++
+         let is_valid = if let Some(migration) = pending_migration {
+             match secret.as_ref() {
+                 Some(secret) => migration.validate_secret(secret).await.map_err(|err| {
+@@ -318,6 +346,12 @@
+             ));
+         };
+ 
++        if secret.is_none() {
++            tracing::warn!("Refusing to create a keyring in the clear from a prompt.");
++            self.emit_dismissed().await;
++            return Ok(());
++        }
++
+         // Execute the collection creation action with the secret
+         match action.execute(secret).await {
+             Ok(collection_path_value) => {
+@@ -347,6 +381,12 @@
+             ));
+         };
+ 
++        if secret.is_none() {
++            tracing::warn!("Refusing to store a keyring in the clear from a prompt.");
++            self.emit_dismissed().await;
++            return Ok(());
++        }
++
+         // Execute the change password action with the new secret
+         match action.execute(secret).await {
+             Ok(result) => {
+--- a/src/gnome/internal.rs
++++ b/src/gnome/internal.rs
+@@ -154,6 +154,22 @@
+ 
+         let label = collection_obj.label().await;
+ 
++        // Only an open keyring that holds something changes its password here.
++        // For a locked one, the dialog's old password would unlock it
++        // unchecked, and an empty one would take any new password.
++        if collection_obj.is_locked().await {
++            tracing::warn!("Refusing to change the password of {label} while it is locked.");
++            return Err(custom_service_error(
++                "Unlock the keyring before changing its password",
++            ));
++        }
++        if collection_obj.items().await.is_empty() {
++            tracing::warn!("Refusing to change the password of {label}: it holds nothing yet.");
++            return Err(custom_service_error(
++                "The keyring holds nothing yet; only the login sets its password",
++            ));
++        }
++
+         let prompt = Prompt::new(
+             self.service.clone(),
+             PromptRole::ChangePassword,
+--- a/src/service/mod.rs
++++ b/src/service/mod.rs
+@@ -651,6 +651,11 @@
+         self.prompts.lock().await.remove(path);
+         // Also clean up pending collection if it exists
+         self.pending_collections.lock().await.remove(path);
++        // A dismissed unlock prompt must not be handed out again.
++        self.pending_unlocks
++            .lock()
++            .await
++            .retain(|_, prompt| prompt.as_str() != path.as_str());
+     }
+ 
+     pub async fn register_prompt(&self, path: OwnedObjectPath, prompt: Prompt) {

@@ -144,8 +144,9 @@
       # publishes it permanently.
       #
       # The drivers of `checks.fingerprint-pam`, `checks.printing-on-demand`,
-      # `checks.encrypted-dns`, `checks.fde-restore`, `checks.fde-encrypt` and `checks.fde-refusals`
-      # (disposable test passphrases) are safe to push, but note WHY: safe by
+      # `checks.encrypted-dns`, `checks.secret-service` (a throwaway test user
+      # password), and `checks.fde-restore`, `checks.fde-encrypt` and
+      # `checks.fde-refusals` (disposable test passphrases) are safe to push, but note WHY: safe by
       # VALUE, not by structure — none declares a credential. Add a real one to
       # any and every push of that driver publishes it to a PUBLIC cache,
       # permanently, with no other signal. Push `.driver`, never the check
@@ -156,7 +157,8 @@
     # the cache: `fingerprint-pam`, `printing-on-demand` and `encrypted-dns` are
     # public and safe by VALUE, not by structure. The fingerprint node's only user
     # has no password, and neither do the printing nodes', whose printer takes
-    # jobs unauthenticated; the DNS node has no users or secrets at all.
+    # jobs unauthenticated; the DNS node has no users or secrets at all; the
+    # secret-service nodes' passwords and secret are throwaway fixtures.
     # Keep them that way. The pushing side of this is enforced in
     # .github/workflows/ci.yaml and explained next to the devShell's push
     # instructions above.
@@ -175,6 +177,10 @@
       # Same shape: imports ./modules/system/encrypted-dns.nix, and its
       # containers run a busybox image built here, so no registry is needed.
       encrypted-dns = import ./tests/encrypted-dns.nix {
+        inherit pkgs;
+      };
+      # Same shape: imports ./modules/system/secret-service.nix.
+      secret-service = import ./tests/secret-service.nix {
         inherit pkgs;
       };
       # Imports ./modules/programs/hyprland/session.nix with Home Manager and the

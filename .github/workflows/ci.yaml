@@ -72,7 +72,10 @@ jobs:
       #   all. The printing nodes are that shape again: only
       #   ./modules/services/printing.nix and a simulated printer that takes jobs
       #   unauthenticated, no user password. The DNS nodes import only
-      #   ./modules/system/encrypted-dns.nix and have no users or secrets. Add a
+      #   ./modules/system/encrypted-dns.nix and have no users or secrets. The
+      #   secret-service nodes run oo7 (one with ./modules/system/secret-service.nix,
+      #   one with nixpkgs' module alone), and their user's passwords and stored
+      #   secret are throwaway fixtures. Add a
       #   real credential to any of them and this job starts publishing it, with no
       #   other signal.
       #
@@ -137,6 +140,7 @@ jobs:
           nix eval --raw '.#checks.x86_64-linux.fingerprint-pam.drvPath'; echo
           nix eval --raw '.#checks.x86_64-linux.printing-on-demand.drvPath'; echo
           nix eval --raw '.#checks.x86_64-linux.encrypted-dns.drvPath'; echo
+          nix eval --raw '.#checks.x86_64-linux.secret-service.drvPath'; echo
           nix eval --raw '.#checks.x86_64-linux.fde-restore.drvPath'; echo
           nix eval --raw '.#checks.x86_64-linux.fde-encrypt.drvPath'; echo
           nix eval --raw '.#checks.x86_64-linux.fde-refusals.drvPath'; echo
@@ -216,6 +220,14 @@ jobs:
         run: |
           set -euo pipefail
           drv=$(nix eval --raw '.#checks.x86_64-linux.encrypted-dns.drvPath')
+          nix-store --query --references "$drv" | xargs -r nix-store --realise
+          nix build -L --no-link --no-substitute "$drv^*"
+
+      - name: checks.secret-service
+        if: ${{ !cancelled() && steps.install-nix.conclusion == 'success' }}
+        run: |
+          set -euo pipefail
+          drv=$(nix eval --raw '.#checks.x86_64-linux.secret-service.drvPath')
           nix-store --query --references "$drv" | xargs -r nix-store --realise
           nix build -L --no-link --no-substitute "$drv^*"
 

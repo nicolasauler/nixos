@@ -452,6 +452,49 @@ live switch has to turn the old swap off first, and carries on if that fails.
 What the old plaintext swap held stays on the partition until encrypted swap
 overwrites it; protecting data at rest is the disk-encryption project's job.
 
+## Secrets for programs
+
+Both machines run oo7, the freedesktop Secret Service, which Fedora 45 made the default
+in place of gnome-keyring (`modules/system/secret-service.nix`). Programs that use
+libsecret, `secret-tool` included, keep their secrets in
+`~/.local/share/keyrings/v1/login.keyring`. The file is encrypted with your login
+password. Logging in on a tty unlocks it, and `passwd` re-encrypts it with the new
+password. It is not an SSH agent: Home Manager's ssh-agent keeps `SSH_AUTH_SOCK`.
+It starts at your next login after switching to it. `oo7-cli list` prints every item
+with its secret.
+
+oo7 is patched here. As released, it accepts any password for a keyring that holds
+nothing yet, and an empty answer to one of its prompts makes it store in the clear.
+Here a prompt only opens a keyring that already holds something, with that keyring's
+own password, and never stores in the clear; only your login gives a new keyring its
+password. While the keyring is locked (oo7 restarted, or a program locked it),
+programs may find nothing or fail. `oo7-cli unlock` opens it, asking for the password
+in a dialog (in the terminal on a text console); for a keyring that holds nothing yet
+it refuses every answer, so log out and back in instead.
+
+Every program running as you can use the keyring while it is unlocked: read every
+secret, or rewrite the keyring file. The patch is about what you are asked, not about
+what such a program can do. It doesn't cover:
+
+- a password you set on purpose: `oo7-cli change-secret` takes whatever you type, so
+  after a typo the next login can't unlock the keyring (run the recovery below again);
+- `oo7-cli`'s `--keyring` mode, which edits a keyring file itself, past the daemon:
+  don't point it at the login keyring;
+- two races in oo7 0.7.3. A secret a program stores while `passwd` re-encrypts the
+  keyring can be lost. A retry right after cancelling a dialog can wait for nothing:
+  `systemctl --user restart oo7-daemon`, then log out and back in.
+
+oo7 also refuses to start while gnome-keyring's old files (`*.keyring`, hidden ones
+included) are in `~/.local/share/keyrings`: it would migrate one kept for an empty
+password in the clear. Move them out of that folder first.
+
+If the keyring no longer opens at login, it is still on your old password. That
+happens after `sudo passwd nic` (which doesn't know the old password), after a
+`passwd` while oo7 wasn't running, or after changing an expired password at login.
+Run `oo7-cli unlock` and give the old password, then `oo7-cli change-secret` and give
+your login password. Under Hyprland both ask in a dialog, on a text console in the
+terminal.
+
 ## Printing on precision
 
 CUPS runs on demand and prints to network printers it finds over mDNS, but that
@@ -615,7 +658,7 @@ Two jobs, and only one of them gates a merge.
 | job | required | needs KVM | what it does |
 |---|---|---|---|
 | `Host evaluation` | **yes** | no | evaluates `notebook`, `precision` and `precision-printing` toplevels |
-| `NixOS VM checks` | no | yes | boots `fingerprint-pam`, `printing-on-demand`, `encrypted-dns`, `fde-restore`, `fde-encrypt` and `fde-refusals` |
+| `NixOS VM checks` | no | yes | boots `fingerprint-pam`, `printing-on-demand`, `encrypted-dns`, `secret-service`, `fde-restore`, `fde-encrypt` and `fde-refusals` |
 
 `desktop` is absent from `Host evaluation` because it imports a private
 `certus-infra` module, so a public runner cannot evaluate it. That is tracked as
@@ -720,6 +763,7 @@ Test the new PIN on reboot and refresh the encrypted off-disk header backup.
 ```
 nix build .#checks.x86_64-linux.fingerprint-pam          # public inputs only
 nix build .#checks.x86_64-linux.printing-on-demand       # public inputs only
+nix build .#checks.x86_64-linux.secret-service           # public inputs only
 nix build .#checks.x86_64-linux.hyprland-session         # public inputs, local only
 ```
 
@@ -732,6 +776,17 @@ simulator, that a printer announced over mDNS prints for an ordinary user with n
 driver and no queue, that no other host can reach CUPS or wake it, and that cupsd
 starts only when something prints and exits by itself afterwards, with the module's
 on-demand settings reverted as the control.
+
+`secret-service` proves that an old gnome-keyring file keeps oo7 from starting, that
+nothing creates or unlocks the keyring before the first login, and that a prompt can
+neither give a new keyring a password nor store one in the clear. It also proves that a
+password login on a tty unlocks the keyring with no prompt, and that the keyring file
+never holds a stored secret in the clear. Without a login the keyring stays locked; a
+failed `passwd` leaves it on the old password, and a successful one moves it to the
+new. Its control runs nixpkgs' own oo7 module with
+`passwd` hooked in, as nixpkgs master does it. There, after `passwd`, the new password
+no longer unlocks the keyring, which is why the module changes the PAM stacks. The
+control then runs the recovery above.
 
 `hyprland-session` first logs in on tty2 with tty1 held back and proves it is a
 usable shell without a compositor. It then starts real Hyprland sessions on tty1
