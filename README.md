@@ -452,6 +452,20 @@ live switch has to turn the old swap off first, and carries on if that fails.
 What the old plaintext swap held stays on the partition until encrypted swap
 overwrites it; protecting data at rest is the disk-encryption project's job.
 
+## Secrets for programs
+
+Both machines run oo7, the freedesktop Secret Service, which Fedora 45 made the default
+in place of gnome-keyring (`modules/system/secret-service.nix`). Programs that use
+libsecret, `secret-tool` included, keep their secrets in
+`~/.local/share/keyrings/v1/login.keyring`. The file is encrypted with your login
+password. Logging in on the tty unlocks it, and `passwd` re-encrypts it with the new
+password. `oo7-cli list` shows what it holds. It is not an SSH agent: Home Manager's
+ssh-agent keeps `SSH_AUTH_SOCK`.
+
+The first login after switching to it creates the keyring. Log out and back in before
+anything stores a secret. Otherwise a program could ask for a new keyring password,
+and an empty one would leave the keyring unencrypted.
+
 ## Printing on precision
 
 CUPS runs on demand and prints to network printers it finds over mDNS, but that
@@ -615,7 +629,7 @@ Two jobs, and only one of them gates a merge.
 | job | required | needs KVM | what it does |
 |---|---|---|---|
 | `Host evaluation` | **yes** | no | evaluates `notebook`, `precision` and `precision-printing` toplevels |
-| `NixOS VM checks` | no | yes | boots `fingerprint-pam`, `printing-on-demand`, `encrypted-dns`, `fde-restore`, `fde-encrypt` and `fde-refusals` |
+| `NixOS VM checks` | no | yes | boots `fingerprint-pam`, `printing-on-demand`, `encrypted-dns`, `secret-service`, `fde-restore`, `fde-encrypt` and `fde-refusals` |
 
 `desktop` is absent from `Host evaluation` because it imports a private
 `certus-infra` module, so a public runner cannot evaluate it. That is tracked as
@@ -720,6 +734,7 @@ Test the new PIN on reboot and refresh the encrypted off-disk header backup.
 ```
 nix build .#checks.x86_64-linux.fingerprint-pam          # public inputs only
 nix build .#checks.x86_64-linux.printing-on-demand       # public inputs only
+nix build .#checks.x86_64-linux.secret-service           # public inputs only
 nix build .#checks.x86_64-linux.hyprland-session         # public inputs, local only
 ```
 
@@ -732,6 +747,13 @@ simulator, that a printer announced over mDNS prints for an ordinary user with n
 driver and no queue, that no other host can reach CUPS or wake it, and that cupsd
 starts only when something prints and exits by itself afterwards, with the module's
 on-demand settings reverted as the control.
+
+`secret-service` logs in on a tty with a password and proves that this unlocks the
+Secret Service with no prompt, that the keyring file never holds a stored secret in
+the clear, that the keyring stays locked without a login, and that `passwd` moves it
+to the new password. Its control runs nixpkgs' own oo7 module with `passwd` hooked in,
+as nixpkgs master does it: there, after `passwd`, the new password no longer unlocks
+the keyring, which is why the module fixes `passwd`'s PAM stack.
 
 `hyprland-session` first logs in on tty2 with tty1 held back and proves it is a
 usable shell without a compositor. It then starts real Hyprland sessions on tty1

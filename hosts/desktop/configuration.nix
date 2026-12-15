@@ -23,6 +23,7 @@
     ../../modules/programs/steam.nix
     ../../modules/system/baseline.nix
     ../../modules/programs/hyprland/portal.nix
+    ../../modules/system/secret-service.nix
     # every lookup over TLS to Quad9, containers' included
     ../../modules/system/encrypted-dns.nix
   ];

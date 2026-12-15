@@ -21,6 +21,7 @@
     ../../modules/services/postgresql.nix
     ../../modules/system/baseline.nix
     ../../modules/programs/hyprland/portal.nix
+    ../../modules/system/secret-service.nix
   ];
 
   # Bootloader.
