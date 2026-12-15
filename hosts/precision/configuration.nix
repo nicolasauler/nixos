@@ -20,6 +20,7 @@
     ../../modules/services/audiobox-defaults.nix
     ../../modules/services/postgresql.nix
     ../../modules/system/baseline.nix
+    ../../modules/programs/hyprland/portal.nix
   ];
 
   # Bootloader.
@@ -268,9 +269,7 @@
     enable = true;
     xwayland.enable = true;
     package = inputs.hyprland.packages."${pkgs.stdenv.hostPlatform.system}".hyprland;
-    # The flake's portal with the flake's Hyprland: Hyprland's wiki says to keep
-    # the two in sync, and 0.57's workspace sharing is split between them.
-    portalPackage = inputs.hyprland.packages."${pkgs.stdenv.hostPlatform.system}".xdg-desktop-portal-hyprland;
+    # portalPackage: modules/programs/hyprland/portal.nix
   };
 
   # hyprlock cannot authenticate without its pam service (HM only installs the binary)

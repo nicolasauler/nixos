@@ -1,0 +1,95 @@
+--- a/hyprland-file-picker/Directory.cpp
++++ b/hyprland-file-picker/Directory.cpp
+@@ -28,8 +28,8 @@
+ 
+     switch (key) {
+         case SORT_NAME: return naturalCompare(a.name, b.name) <=> 0;
+-        // only ever compared with another directory here
+-        case SORT_SIZE: return a.directory ? std::strong_ordering::equal : DETAILS_A.size <=> DETAILS_B.size;
++        // directories have no size, so they sort as empty
++        case SORT_SIZE: return (a.directory ? uintmax_t{0} : DETAILS_A.size) <=> (b.directory ? uintmax_t{0} : DETAILS_B.size);
+         case SORT_MODIFIED: return DETAILS_A.modified <=> DETAILS_B.modified;
+     }
+ 
+@@ -77,9 +77,6 @@
+     }
+ 
+     std::ranges::sort(entries, [&order](const SFileEntry& a, const SFileEntry& b) {
+-        if (a.directory != b.directory)
+-            return a.directory;
+-
+         if (const auto KEY = compareKey(a, b, order.key); KEY != 0)
+             return order.descending ? KEY > 0 : KEY < 0;
+ 
+--- a/hyprland-file-picker/Directory.hpp
++++ b/hyprland-file-picker/Directory.hpp
+@@ -38,8 +38,8 @@
+ // sorted with sortEntries
+ std::expected<std::vector<SFileEntry>, std::string> listDirectory(const std::filesystem::path& dir, const SSortOrder& order = {});
+ 
+-// directories first, then by the key, ties in natural, case-insensitive name order.
+-// Directories have no size, so they keep name order for it.
++// directories and files together by the key, ties in natural, case-insensitive name order.
++// Directories have no size, so they sort as empty for it.
+ // Sorting by size or time stats the entries in dir that have no details yet.
+ void sortEntries(std::vector<SFileEntry>& entries, const std::filesystem::path& dir, const SSortOrder& order = {});
+ // <0, 0 or >0 like strcmp, digit runs compare by value
+--- a/hyprland-file-picker/FilePickerDataTest.cpp
++++ b/hyprland-file-picker/FilePickerDataTest.cpp
+@@ -148,13 +148,14 @@
+         {.name = "A", .directory = true},
+     };
+     sortEntries(entries, {});
+-    success &= expect(entries[0].name == "A" && entries[1].name == "c" && entries[2].name == "a.txt" && entries[3].name == "b.txt", "directories must sort first");
++    success &= expect(entries[0].name == "A" && entries[1].name == "a.txt" && entries[2].name == "b.txt" && entries[3].name == "c", "directories must sort with the files");
+ 
+     const auto ENTRY = [](std::string name, uintmax_t size, time_t modified, bool directory = false) {
+         return SFileEntry{.name = std::move(name), .directory = directory, .details = SFileDetails{.valid = true, .size = size, .modified = modified}};
+     };
+ 
+-    std::vector<SFileEntry> detailed = {ENTRY("small", 1, 300), ENTRY("big", 100, 100), ENTRY("b", 4096, 50, true), ENTRY("same", 1, 200), ENTRY("a", 0, 400, true)};
++    std::vector<SFileEntry> detailed = {ENTRY("small", 1, 300), ENTRY("big", 100, 100), ENTRY("b", 4096, 50, true), ENTRY("same", 1, 200), ENTRY("a", 0, 400, true),
++                                        ENTRY("ab", 0, 250)};
+     const auto              NAMES    = [&detailed] {
+         std::vector<std::string> names;
+         for (const auto& entry : detailed) {
+@@ -165,13 +166,16 @@
+     };
+ 
+     sortEntries(detailed, {}, {.key = SORT_SIZE, .descending = true});
+-    success &= expect(NAMES() == std::vector<std::string>{"a", "b", "big", "same", "small"}, "sizes must sort largest first, with directories and ties in name order");
++    success &= expect(NAMES() == std::vector<std::string>{"big", "same", "small", "a", "ab", "b"}, "sizes must sort largest first, directories as empty and ties in name order");
+ 
+     sortEntries(detailed, {}, {.key = SORT_MODIFIED});
+-    success &= expect(NAMES() == std::vector<std::string>{"b", "a", "big", "same", "small"}, "modification times must sort oldest first");
++    success &= expect(NAMES() == std::vector<std::string>{"b", "big", "same", "ab", "small", "a"}, "modification times must sort oldest first, directories included");
+ 
++    sortEntries(detailed, {}, {.key = SORT_MODIFIED, .descending = true});
++    success &= expect(NAMES() == std::vector<std::string>{"a", "small", "ab", "same", "big", "b"}, "modification times must sort newest first, directories included");
++
+     sortEntries(detailed, {}, {.key = SORT_NAME, .descending = true});
+-    success &= expect(NAMES() == std::vector<std::string>{"b", "a", "small", "same", "big"}, "names must sort in reverse");
++    success &= expect(NAMES() == std::vector<std::string>{"small", "same", "big", "b", "ab", "a"}, "names must sort in reverse, directories included");
+ 
+     return success;
+ }
+@@ -204,15 +208,15 @@
+     const auto ENTRIES = listDirectory(DIR);
+     success &= expect(ENTRIES && ENTRIES->size() == 4, "listing a directory failed");
+     if (ENTRIES && ENTRIES->size() == 4) {
+-        success &= expect((*ENTRIES)[0].name == "link" && (*ENTRIES)[0].directory && (*ENTRIES)[1].name == "sub", "symlinked directories must list as directories");
+-        success &= expect((*ENTRIES)[2].name == ".hidden" && (*ENTRIES)[2].hidden && !(*ENTRIES)[3].hidden, "hidden files are detected wrong");
+-        success &= expect(!(*ENTRIES)[3].details, "sorting by name must not stat");
++        success &= expect((*ENTRIES)[2].name == "link" && (*ENTRIES)[2].directory && (*ENTRIES)[3].name == "sub", "symlinked directories must list as directories");
++        success &= expect((*ENTRIES)[0].name == ".hidden" && (*ENTRIES)[0].hidden && !(*ENTRIES)[1].hidden, "hidden files are detected wrong");
++        success &= expect(!(*ENTRIES)[1].details, "sorting by name must not stat");
+     }
+ 
+     const auto BY_SIZE = listDirectory(DIR, {.key = SORT_SIZE, .descending = true});
+     success &= expect(BY_SIZE && BY_SIZE->size() == 4, "listing a directory by size failed");
+     if (BY_SIZE && BY_SIZE->size() == 4)
+-        success &= expect((*BY_SIZE)[2].name == "b" && (*BY_SIZE)[2].details && (*BY_SIZE)[2].details->size == 5, "sorting by size must stat the entries");
++        success &= expect((*BY_SIZE)[0].name == "b" && (*BY_SIZE)[0].details && (*BY_SIZE)[0].details->size == 5, "sorting by size must stat the entries");
+ 
+     const auto DETAILS = fileDetails(DIR / "b");
+     success &= expect(DETAILS.valid && DETAILS.size == 5 && DETAILS.modified > 0, "file details are wrong");
