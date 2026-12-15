@@ -467,13 +467,18 @@ oo7 is patched here. As released, it accepts any password for a keyring that hol
 nothing yet, and an empty answer to one of its prompts makes it store in the clear.
 Here a prompt only opens a keyring that already holds something, with that keyring's
 own password, and never stores in the clear; only your login gives a new keyring its
-password. While the keyring is locked (oo7 restarted, or a program locked it), a
-dialog asks for the password. For a keyring that holds nothing yet it refuses every
-answer: log out and back in instead.
+password. While the keyring is locked (oo7 restarted, or a program locked it),
+programs may find nothing or fail. `oo7-cli unlock` opens it, asking for the password
+in a dialog (in the terminal on a text console); for a keyring that holds nothing yet
+it refuses every answer, so log out and back in instead.
 
-oo7 also refuses to start while gnome-keyring's old files (`*.keyring`) are in
-`~/.local/share/keyrings`: it would migrate one kept for an empty password in the
-clear. Move them out of that folder first.
+Every program running as you can use the keyring while it is unlocked: read every
+secret, or rewrite the keyring file. The patch is about what you are asked, not about
+what such a program can do.
+
+oo7 also refuses to start while gnome-keyring's old files (`*.keyring`, hidden ones
+included) are in `~/.local/share/keyrings`: it would migrate one kept for an empty
+password in the clear. Move them out of that folder first.
 
 If the keyring no longer opens at login, it is still on your old password. That
 happens after `sudo passwd nic` (which doesn't know the old password), after a
