@@ -36,7 +36,7 @@
  // <0, 0 or >0 like strcmp, digit runs compare by value
 --- a/hyprland-file-picker/FilePickerDataTest.cpp
 +++ b/hyprland-file-picker/FilePickerDataTest.cpp
-@@ -148,7 +148,7 @@
+@@ -148,13 +148,14 @@
          {.name = "A", .directory = true},
      };
      sortEntries(entries, {});
@@ -45,24 +45,35 @@
  
      const auto ENTRY = [](std::string name, uintmax_t size, time_t modified, bool directory = false) {
          return SFileEntry{.name = std::move(name), .directory = directory, .details = SFileDetails{.valid = true, .size = size, .modified = modified}};
-@@ -165,13 +165,13 @@
+     };
+ 
+-    std::vector<SFileEntry> detailed = {ENTRY("small", 1, 300), ENTRY("big", 100, 100), ENTRY("b", 4096, 50, true), ENTRY("same", 1, 200), ENTRY("a", 0, 400, true)};
++    std::vector<SFileEntry> detailed = {ENTRY("small", 1, 300), ENTRY("big", 100, 100), ENTRY("b", 4096, 50, true), ENTRY("same", 1, 200), ENTRY("a", 0, 400, true),
++                                        ENTRY("ab", 0, 250)};
+     const auto              NAMES    = [&detailed] {
+         std::vector<std::string> names;
+         for (const auto& entry : detailed) {
+@@ -165,13 +166,16 @@
      };
  
      sortEntries(detailed, {}, {.key = SORT_SIZE, .descending = true});
 -    success &= expect(NAMES() == std::vector<std::string>{"a", "b", "big", "same", "small"}, "sizes must sort largest first, with directories and ties in name order");
-+    success &= expect(NAMES() == std::vector<std::string>{"big", "same", "small", "a", "b"}, "sizes must sort largest first, directories as empty and ties in name order");
++    success &= expect(NAMES() == std::vector<std::string>{"big", "same", "small", "a", "ab", "b"}, "sizes must sort largest first, directories as empty and ties in name order");
  
      sortEntries(detailed, {}, {.key = SORT_MODIFIED});
 -    success &= expect(NAMES() == std::vector<std::string>{"b", "a", "big", "same", "small"}, "modification times must sort oldest first");
-+    success &= expect(NAMES() == std::vector<std::string>{"b", "big", "same", "small", "a"}, "modification times must sort oldest first, directories included");
++    success &= expect(NAMES() == std::vector<std::string>{"b", "big", "same", "ab", "small", "a"}, "modification times must sort oldest first, directories included");
  
++    sortEntries(detailed, {}, {.key = SORT_MODIFIED, .descending = true});
++    success &= expect(NAMES() == std::vector<std::string>{"a", "small", "ab", "same", "big", "b"}, "modification times must sort newest first, directories included");
++
      sortEntries(detailed, {}, {.key = SORT_NAME, .descending = true});
 -    success &= expect(NAMES() == std::vector<std::string>{"b", "a", "small", "same", "big"}, "names must sort in reverse");
-+    success &= expect(NAMES() == std::vector<std::string>{"small", "same", "big", "b", "a"}, "names must sort in reverse, directories included");
++    success &= expect(NAMES() == std::vector<std::string>{"small", "same", "big", "b", "ab", "a"}, "names must sort in reverse, directories included");
  
      return success;
  }
-@@ -204,15 +204,15 @@
+@@ -204,15 +208,15 @@
      const auto ENTRIES = listDirectory(DIR);
      success &= expect(ENTRIES && ENTRIES->size() == 4, "listing a directory failed");
      if (ENTRIES && ENTRIES->size() == 4) {
