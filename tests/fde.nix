@@ -95,6 +95,18 @@
               return flags, f"printf 'testdisk\\n%.0s' {{1..8}} | ${tools.fde-encrypt}/bin/fde-encrypt {flags}"
 
 
+          def fill_old_swap(mib):
+              # Random data stands in for the old swap's per-boot ciphertext, which
+              # carries no signature. Now and then random bytes look like one (CI saw
+              # wipefs report ext4dev), and fde-encrypt rightly refuses such a swap;
+              # draw again so the test starts from the state it means.
+              for _ in range(5):
+                  machine.succeed(f"dd if=/dev/urandom of=/dev/vdb3 bs=1M count={mib} conv=fsync")
+                  if not machine.succeed("wipefs --noheadings --output TYPE /dev/vdb3").strip():
+                      return
+              raise AssertionError("five random fills of /dev/vdb3 all carried a signature")
+
+
           def populate():
               # After a power-cut case udev can still cache the previous LUKS type.
               machine.succeed(f"mkfs.ext4 -F -b 4096 -U {fs_id} /dev/vdb2", "mount -t ext4 /dev/vdb2 /mnt",
@@ -103,7 +115,8 @@
                               "dd if=/dev/urandom of=/mnt/data/random bs=1M count=288",
                               "truncate -s 100M /mnt/data/sparse", "cd /mnt && sha256sum data/* > sums")
               checksums = machine.succeed("cat /mnt/sums")
-              machine.succeed("umount /mnt", "dd if=/dev/urandom of=/dev/vdb3 bs=1M count=32 conv=fsync")
+              machine.succeed("umount /mnt")
+              fill_old_swap(32)
               return checksums
 
 
@@ -334,7 +347,7 @@
               assert "Done." in done and "blkdiscard" not in done, done
 
           with subtest("Ctrl+C after activation and again during cleanup leaves no mapping and preserves swap"):
-              machine.succeed("dd if=/dev/urandom of=/dev/vdb3 bs=1M count=1 conv=fsync")
+              fill_old_swap(1)
               before = machine.succeed("sha256sum /dev/vdb3")
               group = "setsid --wait env --default-signal=INT LD_PRELOAD=${cut} CUT=activate"
               refused = machine.fail(convert.replace("| ", f"| {group} ", 1) + " 2>&1")
@@ -347,7 +360,8 @@
               machine.succeed(f"{unlock} | cryptsetup open /dev/vdb2 root",
                               "debugfs -w -R 'set_inode_field /data/message links_count 4' /dev/mapper/root",
                               "tune2fs -l /dev/mapper/root | grep 'Filesystem state: *clean'",
-                              "cryptsetup close root", "dd if=/dev/urandom of=/dev/vdb3 bs=1M count=1 conv=fsync")
+                              "cryptsetup close root")
+              fill_old_swap(1)
               before = machine.succeed("sha256sum /dev/vdb3")
               refused = machine.fail(convert)
               assert "e2fsck -fn /dev/mapper/fde." in refused and "blkdiscard" not in refused, refused
