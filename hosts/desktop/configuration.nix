@@ -295,7 +295,8 @@
   programs.nh = {
     enable = true;
     clean.enable = true;
-    clean.extraArgs = "--keep-since 7d --keep 10";
+    # --keep-one: a gcroot per direnv project survives the age limit (direnv.nix)
+    clean.extraArgs = "--keep-since 7d --keep 10 --keep-one";
     flake = "/home/nic/nixos";
   };
 
