@@ -334,6 +334,10 @@
 
     settings = {
       colors.webpage.preferred_color_scheme = "dark";
+      # Reopen the last session on every start, not only after `:wq`, and load
+      # restored tabs only when they are first shown.
+      auto_save.session = true;
+      session.lazy_restore = true;
     };
   };
 }

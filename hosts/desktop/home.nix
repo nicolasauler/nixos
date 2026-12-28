@@ -87,6 +87,7 @@ in {
     ../../modules/programs/nix-index.nix
     ../../modules/programs/nixvim
     ../../modules/programs/nushell.nix
+    ../../modules/programs/firefox-session-snapshots.nix
     ../../modules/programs/qutebrowser.nix
     ../../modules/programs/rofi.nix
     ../../modules/home/nixpkgs.nix
