@@ -308,6 +308,9 @@
     graphics = {
       enable = true;
       extraPackages = with pkgs; [
+        # iHD: VA-API video decoding on the Intel Arc for Firefox, qutebrowser and mpv;
+        # libva picks it from the kernel driver. Without it, video decoded on the CPU.
+        intel-media-driver
         vpl-gpu-rt
       ];
     };
