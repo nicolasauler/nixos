@@ -307,6 +307,9 @@
   services.xserver.videoDrivers = ["nvidia"];
 
   hardware = {
+    # intel_gpu_top reads i915's PMU, which needs CAP_PERFMON: this installs it as a
+    # capability wrapper, for the bar's GPU widget (home.nix).
+    intel-gpu-tools.enable = true;
     graphics = {
       enable = true;
       extraPackages = with pkgs; [

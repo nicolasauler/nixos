@@ -85,7 +85,9 @@ tooltip label {
 }
 
 #custom-cores.unavailable,
-#custom-gpu.unavailable {
+#custom-gpu.unavailable,
+/* precision: the NVIDIA card is awake, and drawing power. */
+#custom-gpu.nvidia-awake {
   color: @bar-warning;
 }
 
