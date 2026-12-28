@@ -47,6 +47,12 @@
       # no nixpkgs follows: nixvim recommends building against its own tested nixpkgs pin
     };
 
+    # Ladybird 2026.51.2 from NixOS/nixpkgs#584562, the build tested on precision: GPU
+    # painting and WebGL work under its sandbox there, unlike the snapshot in
+    # nixos-unstable. No follows, so it stays that exact build. Drop it once
+    # nixos-unstable ships 2026.51.2 or later.
+    nixpkgs-ladybird.url = "github:NixOS/nixpkgs/d86b8672c45acbac5313adb2173d79a30583d7d3";
+
     # Host config kept out of this public repo, for precision and desktop. Private
     # like certus-infra; CI reads it with a read-only deploy key (see ci.yaml).
     nixos-private.url = "git+ssh://git@github.com/nicolasauler/nixos-private.git";

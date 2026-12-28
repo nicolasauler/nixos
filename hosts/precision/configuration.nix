@@ -183,6 +183,8 @@
     xdg-utils
     xournalpp
     zathura
+    # The tested build pinned in flake.nix, until nixos-unstable has it.
+    inputs.nixpkgs-ladybird.legacyPackages.${pkgs.stdenv.hostPlatform.system}.ladybird
   ];
 
   # Flakes
