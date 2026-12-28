@@ -1,10 +1,17 @@
 {
   config,
   lib,
+  osConfig,
   pkgs,
   waybarLabel,
   ...
-}: {
+}: let
+  waybarGpu = import ./waybar-gpu.nix {
+    inherit pkgs;
+    # hardware.intel-gpu-tools in configuration.nix: intel_gpu_top with CAP_PERFMON.
+    intelGpuTop = "${osConfig.security.wrapperDir}/intel_gpu_top";
+  };
+in {
   imports = [
     ../../modules/home/color-scheme.nix
     ../../modules/programs/alacritty.nix
@@ -36,11 +43,19 @@
   ];
 
   programs.waybar.settings.mainBar = {
-    # Sensors close the hardware block, before the status modules.
+    # The GPU and the sensors close the hardware block, before the status modules.
     modules-right = lib.mkMerge [
-      (lib.mkOrder 600 ["temperature#cpu" "temperature#nvme"])
+      (lib.mkOrder 600 ["custom/gpu" "temperature#cpu" "temperature#nvme"])
       (lib.mkAfter ["battery"])
     ];
+    "custom/gpu" = {
+      exec = "exec ${lib.getExe waybarGpu}";
+      return-type = "json";
+      format = "${waybarLabel "GPU"} {text}";
+      escape = true;
+      restart-interval = 10;
+      exec-on-event = false;
+    };
     "temperature#cpu" = {
       interval = 5;
       hwmon-path-abs = "/sys/devices/platform/coretemp.0/hwmon";
