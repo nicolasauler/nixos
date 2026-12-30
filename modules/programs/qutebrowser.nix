@@ -1,4 +1,14 @@
-{...}: {
+{...}: let
+  # Slack blocks Chrome older than 143, and QtWebEngine is still based on
+  # Chromium 140. Slack drops each release 12-18 months after it came out: raise
+  # this when it warns that the browser "won't be supported" (expected around May
+  # 2028), and delete it once QtWebEngine itself is new enough.
+  #
+  # If the "browser is not supported" page appears after another site redirected
+  # to Slack, reload: QtWebEngine keeps the first site's user agent across a
+  # redirect.
+  slackUserAgent = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
+in {
   programs.qutebrowser = {
     enable = true;
 
@@ -339,5 +349,22 @@
       auto_save.session = true;
       session.lazy_restore = true;
     };
+
+    perDomainSettings."*://*.slack.com/*".content.headers.user_agent = slackUserAgent;
   };
+
+  # The per-domain user agent changes only the HTTP header, and Slack also checks
+  # `navigator.userAgent`. This is one file, not
+  # `programs.qutebrowser.greasemonkey`: that option links the whole directory,
+  # which collides with the one qutebrowser creates on first start.
+  xdg.configFile."qutebrowser/greasemonkey/slack-user-agent.user.js".text = ''
+    // ==UserScript==
+    // @name    Slack user agent
+    // @match   *://*.slack.com/*
+    // @run-at  document-start
+    // ==/UserScript==
+    Object.defineProperty(navigator, "userAgent", {
+      get: () => ${builtins.toJSON slackUserAgent},
+    });
+  '';
 }
